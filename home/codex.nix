@@ -26,8 +26,8 @@
   # `context-remaining` item counts down.
   autoCompactTokenLimit = 256000;
 
-  # Default model and effort, also given to the GPT pane of the code-copilot
-  # Zellij layout. Plan mode keeps a separate effort, so it is set as well.
+  # Default model and effort. Plan mode keeps a separate effort, so it is set
+  # as well.
   # `-c` outranks config.toml, so each launch starts here even after /model
   # saves a different pick there.
   model = "gpt-6.1-sol";

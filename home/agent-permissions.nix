@@ -7,12 +7,10 @@
     commands;
 in {
   claudeDeny = shellRules "Bash";
-  # Copilot's only deny rules: a managed policy would make it ask for
-  # everything else (nixos/agent-permissions.nix).
-  copilotArgs = lib.concatMapStringsSep " "
-    (command: lib.escapeShellArg "--deny-tool=shell(${command}:*)" + " "
-      + lib.escapeShellArg "--deny-tool=shell(${command})")
-    commands;
+  # For Cursor's cli-config.json (home/cursor.nix). A Shell rule matches the
+  # command itself and anything that starts with it plus a space, so
+  # `gcloud pam` also covers `gcloud pam grants create ...`.
+  cursorDeny = map (command: "Shell(${command})") commands;
 
   # Most restrictive wins, even against a repository's matching allow rule.
   codexRules = lib.concatMapStringsSep "\n" (pattern: ''

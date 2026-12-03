@@ -18,7 +18,6 @@ policy = fixture["policy"]
 sdk = Path(sys.argv[2])
 prefixes = [["gcloud", "pam"], ["gcloud", "alpha", "pam"], ["gcloud", "beta", "pam"]]
 files = fixture["managedFiles"]
-# A Copilot managed policy with any rule makes every unmatched operation ask.
 assert set(files) == {"codex/requirements.toml", "claude-code/managed-settings.json"}, set(files)
 for file in files.values():
     assert (file["mode"], file["user"], file["group"]) == ("0444", "root", "root")
@@ -38,6 +37,9 @@ assert permissions["deny"] == [
     for pattern in (f"Bash({' '.join(prefix)})", f"Bash({' '.join(prefix)} *)")
 ]
 assert permissions["disableBypassPermissionsMode"] == "disable"
+
+# Cursor's Shell(x) also matches any command that starts with "x ".
+assert policy["cursorDeny"] == [f"Shell({' '.join(prefix)})" for prefix in prefixes]
 
 with tempfile.TemporaryDirectory() as temporary:
     directory = Path(temporary)

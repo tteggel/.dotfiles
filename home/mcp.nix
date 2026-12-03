@@ -14,9 +14,9 @@
     mcpServers = lib.mapAttrs (_: srv: { type = "stdio"; } // srv) servers;
   });
 
-  # The shape `copilot mcp add` writes to ~/.copilot/mcp-config.json.
-  copilotMcpConfig = pkgs.writeText "copilot-mcp.json" (builtins.toJSON {
-    mcpServers = lib.mapAttrs (_: srv: { type = "local"; tools = [ "*" ]; } // srv) servers;
+  # ~/.cursor/mcp.json (home/cursor.nix).
+  cursorMcpConfig = pkgs.writeText "cursor-mcp.json" (builtins.toJSON {
+    mcpServers = servers;
   });
 
   codexInline = srv: let
@@ -33,5 +33,5 @@
       { text = builtins.toJSON { inherit name; version = "1.0.0"; mcpServers.${name} = srv; }; })
     servers);
 in {
-  inherit servers claudeMcpConfig copilotMcpConfig codexArgs agyExtensionFiles;
+  inherit servers claudeMcpConfig cursorMcpConfig codexArgs agyExtensionFiles;
 }

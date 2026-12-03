@@ -18,6 +18,30 @@ wsl -d thixos
 # → boots into the chosen identity; init-gh / init-yolo completes setup
 ```
 
+## Work repositories
+
+Repositories under `~/src/github.com/bookcreator/` and `~/src/github.com/KamiHQ/`
+(`home/work.nix`) are work:
+
+- `code-session` and `session-picker` open them with `code-work.kdl`. That layout
+  has Cursor's CLI in place of Codex, on the work Cursor login.
+- The `claude` wrapper picks the Claude login by the directory it starts in. Work
+  repositories use the work login in `~/.claude-work`. Everything else uses the
+  personal login in `~/.claude-personal`. `CLAUDE_PROFILE=work` or `=personal`
+  overrides the choice.
+- Neither login uses `~/.claude`. Cursor always reads the skills, hooks and
+  permissions in there, so it stays empty.
+- The wrapper refuses a profile that is logged in with the other profile's
+  account. It recognises the work account by its SHA-256 hash, so the address
+  stays out of this repository. `claude auth logout` still runs, to clear a wrong
+  login.
+- Git commits there use the work email.
+
+Log in once per profile: start `claude` in a work repository and in another
+repository, and run `cursor-agent login`. Claude and Cursor read the repositories'
+`AGENTS.md` without help, and Cursor also reads `.cursor/rules`. Neither reads
+`.github/copilot-instructions.md` or the skills in `.github/skills`.
+
 ## Architecture
 
 - `seed` — minimal bootstrap; bash login, NOPASSWD wheel sudo, `inputs.self`
@@ -59,15 +83,13 @@ Codex and Claude Code. These forbid `gcloud pam`, `gcloud alpha pam` and
 denies. Claude's bypass-permissions mode is disabled so it cannot skip the policy;
 auto mode remains available.
 
-Copilot CLI gets no managed policy. Once a managed policy sets any permission
-rule, Copilot asks for every operation that matches none of the rules, so a deny
-list alone turned routine reads into "Organization policy requires confirmation"
-prompts in autopilot.
+Cursor's CLI has no managed policy file on Linux. Home Manager merges the same
+three denies into `~/.cursor/cli-config.json` on every activation. For Cursor,
+those denies and the SDK below are the only enforcement.
 
 Home Manager also installs Codex forbidden rules and adds explicit denies to the
-Claude and Copilot launchers, including the standalone profiles. For Copilot,
-these launcher denies and the SDK below are the only enforcement. The root-owned
-managed policies are installed by NixOS, not standalone Home Manager.
+Claude launcher, including the standalone profiles. The root-owned managed
+policies are installed by NixOS, not standalone Home Manager.
 
 `home/google-cloud-sdk.nix` removes all three PAM command groups from the installed
 SDK, including calls with global flags before `pam`. The same package supplies

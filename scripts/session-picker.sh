@@ -50,12 +50,10 @@ start_session() {
   local dir="$1"
   local name layout
   name=$(basename "$dir")
-  # BookCreator repos run Copilot in place of Claude and Codex, as in
+  # Work repos (work-dir, home/work.nix) get the work layout, as in
   # code-session.
   layout=~/.config/zellij/layouts/code.kdl
-  case "$dir" in
-    "$SRC_ROOT"/bookcreator/*) layout=~/.config/zellij/layouts/code-copilot.kdl ;;
-  esac
+  if work-dir "$dir"; then layout=~/.config/zellij/layouts/code-work.kdl; fi
   record_recent "$dir" || true
   # A dead (EXITED) session of the same name blocks `zellij -s` with "Session
   # with name X already exists, but is dead". The purge before listing normally

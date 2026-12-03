@@ -14,10 +14,16 @@
 # carries current_dir/project_dir/repo but no branch, so we ask git.
 input=$(cat)
 
+# The claude wrapper runs each login from ~/.claude-<profile> (home/claude.nix).
+profile=""
+case "${CLAUDE_CONFIG_DIR:-}" in
+  */.claude-*) profile=${CLAUDE_CONFIG_DIR##*/.claude-} ;;
+esac
+
 dir=$(printf '%s' "$input" | jq -r '.workspace.current_dir // .cwd // "."')
 branch=$(git -C "$dir" branch --show-current 2>/dev/null) || branch=""
 
-printf '%s' "$input" | jq -r --arg branch "$branch" '
+printf '%s' "$input" | jq -r --arg branch "$branch" --arg profile "$profile" '
   # Seconds-until -> compact duration. Rounds rather than floors: for a
   # countdown, reporting 7199s as "1h" is worse than reporting it as "2h".
   def dur:
@@ -42,7 +48,9 @@ printf '%s' "$input" | jq -r --arg branch "$branch" '
          + (if .resets_at then " (resets \((.resets_at - now) | dur))" else "" end)
     end;
 
-  [ # repo identity comes from the origin remote; fall back to the dir name
+  [ (if $profile == "" then empty else $profile end),
+
+    # repo identity comes from the origin remote; fall back to the dir name
     ( .workspace.repo.name
       // (.workspace.project_dir // "" | split("/") | map(select(length > 0)) | last)
       // empty ),

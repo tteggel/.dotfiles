@@ -1,10 +1,12 @@
 { pkgs, lib, inputs, ... }: let
   # Every agent we care about looks for skills in `<home>/.<tool>/skills/<dir>/SKILL.md`.
-  # Each skill in `skills` below is symlinked into every directory listed here.
+  # Each skill in `skills` below is symlinked into every directory listed here:
+  # both Claude profiles (home/claude.nix) and Codex. Cursor needs no directory
+  # of its own: it reads ~/.codex/skills itself.
   agentSkillDirs = [
-    ".claude/skills"
+    ".claude-personal/skills"
+    ".claude-work/skills"
     ".codex/skills"
-    ".copilot/skills"
   ];
 
   # Fetch a skill tarball published to the npm registry. Pin with a sha256 so
@@ -47,14 +49,15 @@
       subpath = "skills/frontend-design";
     }
   ]
-  # Codex and Copilot counterparts to the docx/pdf/pptx/xlsx skills Claude gets
+  # Codex and Cursor counterparts to the docx/pdf/pptx/xlsx skills Claude gets
   # from the claude.ai skill sync. Anthropic's versions may only be used within
-  # Anthropic's services, so these are OpenAI's Apache-2.0 ones.
+  # Anthropic's services, so these are OpenAI's Apache-2.0 ones. Cursor picks
+  # them up from ~/.codex/skills.
   ++ map (name: {
     inherit name;
     src = inputs.openai-doc-skills;
     subpath = "skills/.curated/${name}";
-    dirs = [ ".codex/skills" ".copilot/skills" ];
+    dirs = [ ".codex/skills" ];
   }) [ "doc" "pdf" "spreadsheet" "slides" ];
 
   resolveSrc = skill:

@@ -8,43 +8,27 @@
   agentDirenv = import ./agent-direnv.nix { inherit pkgs; };
   codex-cfg = import ./codex.nix { inherit lib; };
   agentPermissions = import ./agent-permissions.nix { inherit lib; };
-  copilot-cfg = import ./copilot.nix { inherit lib agentDirenv mcp agentPermissions; };
+  work = import ./work.nix { inherit pkgs lib; };
+  claude-cfg = import ./claude.nix {
+    inherit pkgs lib mcp agentDirenv agentPermissions work;
+    inherit (llm-agents) claude-code;
+  };
+  cursor-cfg = import ./cursor.nix {
+    inherit pkgs lib mcp agentPermissions work;
+    inherit (llm-agents) cursor-agent;
+  };
   grok-cfg = import ./grok.nix { inherit lib grok; inherit (mcp) servers; };
   entirePlugins = import ./entire-plugins.nix { inherit pkgs lib; };
-  claude = pkgs.writeShellApplication {
-    name = "claude";
-    runtimeInputs = [ llm-agents.claude-code ];
-    # `=` form is required: --mcp-config is variadic and would otherwise consume
-    # subsequent positional args as additional config files.
-    #
-    # `--effort xhigh` rather than CLAUDE_CODE_EFFORT_LEVEL=xhigh: the env var
-    # is consulted ahead of everything else and pins the session, so /effort
-    # just refuses ("Not applied: CLAUDE_CODE_EFFORT_LEVEL=xhigh overrides
-    # effort this session"). The flag only seeds the session's starting level,
-    # leaving /effort free to change it. The `effortLevel` setting is not an
-    # option either: /effort saves its pick there, so later sessions would start
-    # at whatever level was picked last instead of xhigh.
-    # Placed before "$@" because the last --effort wins, so an explicit
-    # `claude --effort high` still overrides this default.
-    text = ''
-      # Load each project's direnv environment before every Bash command.
-      export CLAUDE_ENV_FILE=${agentDirenv.loader}
-      exec claude --mcp-config=${mcp.claudeMcpConfig} --effort xhigh "$@" \
-        --disallowedTools=${lib.escapeShellArg (lib.concatStringsSep "," agentPermissions.claudeDeny)}
-    '';
-  };
+  # Picks the personal or work login by directory; see home/claude.nix.
+  claude = claude-cfg.wrapper { };
   codex = pkgs.writeShellApplication {
     name = "codex";
     # agentDirenv.bash first: Codex runs commands with the first bash on PATH.
     runtimeInputs = [ agentDirenv.bash llm-agents.codex ];
     text = ''exec codex ${lib.concatStringsSep " " (mcp.codexArgs ++ codex-cfg.configArgs)} "$@"'';
   };
-  copilot = pkgs.writeShellApplication {
-    name = "copilot";
-    runtimeInputs = [ llm-agents.copilot-cli ];
-    # See home/copilot.nix.
-    text = copilot-cfg.wrapperText;
-  };
+  # Work repositories only; see home/cursor.nix.
+  cursor-agent = cursor-cfg.wrapper { };
   agy = llm-agents.antigravity-cli;
   grok = llm-agents.grok;
   # llm-agents builds only cmd/entire, but upstream releases also ship
@@ -95,7 +79,7 @@ in {
     agy
     codex
     grok
-    copilot
+    cursor-agent
     # From llm-agents rather than nixpkgs: the CLI moves fast and llm-agents
     # tracks it closely (0.10.0 vs nixpkgs' 0.9.0), same as the agent CLIs.
     entire
@@ -113,7 +97,7 @@ in {
     })
     (writeShellApplication {
       name = "session-picker";
-      runtimeInputs = [ zellij-main fzf zoxide gh git ];
+      runtimeInputs = [ zellij-main fzf zoxide gh git work.workDir ];
       text = builtins.readFile ../scripts/session-picker.sh;
     })
     (writeShellApplication {
@@ -123,7 +107,7 @@ in {
     })
     (writeShellApplication {
       name = "code-session";
-      runtimeInputs = [ zellij-main ];
+      runtimeInputs = [ zellij-main work.workDir ];
       text = builtins.readFile ../scripts/code-session.sh;
     })
     (writeShellApplication {
@@ -142,38 +126,16 @@ in {
   xdg.configFile."lazygit/config.yml".source = ../config/lazygit/config.yml;
   xdg.configFile."zellij/config.kdl".source = ../config/zellij/config.kdl;
   xdg.configFile."zellij/layouts/code.kdl".source = ../config/zellij/layouts/code.kdl;
-  xdg.configFile."zellij/layouts/code-copilot.kdl".source = ../config/zellij/layouts/code-copilot.kdl;
+  xdg.configFile."zellij/layouts/code-work.kdl".source = ../config/zellij/layouts/code-work.kdl;
   xdg.configFile."zellij/layouts/minimal.kdl".source = ../config/zellij/layouts/minimal.kdl;
   xdg.configFile."zellij/plugins/dim-unfocused.wasm".source = "${dim-unfocused-wasm}/share/zellij/plugins/dim-unfocused.wasm";
 
-  home.file = mcp.agyExtensionFiles // {
+  home.file = mcp.agyExtensionFiles // claude-cfg.files // cursor-cfg.files // {
     ".codex/rules/gcloud-pam.rules".text = agentPermissions.codexRules;
-    # How to keep steps reviewable by the judge; see home/copilot.nix.
-    ".copilot/copilot-instructions.md".text = copilot-cfg.agentInstructions;
   };
 
-  # Claude Code writes ~/.claude/settings.json itself: /effort, /model and
-  # /config save defaults there, and an "always allow" answer appends to
-  # permissions.allow. Each write is staged as a sibling temp file, so a
-  # home.file symlink into the store fails the whole command with EROFS
-  # ("Failed to set effort level: ... EROFS: read-only file system"). Install a
-  # real, writable copy instead and merge this repo's keys over whatever Claude
-  # Code has accumulated: the pins below win, its own keys survive. A key
-  # dropped from config/claude/settings.json lingers in the copy until it is
-  # deleted there by hand.
-  home.activation.claudeSettings = lib.hm.dag.entryAfter ["linkGeneration"] ''
-    settings="$HOME/.claude/settings.json"
-    managed=${../config/claude/settings.json}
-    install -d "$(dirname "$settings")"
-    if [ -f "$settings" ] && [ ! -L "$settings" ]; then
-      ${pkgs.jq}/bin/jq -s '.[0] * .[1]' "$settings" "$managed" > "$settings.new" \
-        || cp "$managed" "$settings.new"
-    else
-      cp "$managed" "$settings.new"
-    fi
-    chmod 0644 "$settings.new"
-    mv -f "$settings.new" "$settings"
-  '';
+  # Both Claude profiles' settings.json; see home/claude.nix.
+  home.activation.claudeSettings = lib.hm.dag.entryAfter ["linkGeneration"] claude-cfg.settingsActivation;
 
   # programs.git renders ~/.config/git/config into the store, but `git config
   # --global` -- what `git lfs install`, `gh auth setup-git` and git's own
@@ -207,10 +169,8 @@ in {
     fi
   '';
 
-  # Copilot's settings; see home/copilot.nix.
-  home.activation.copilotSettings = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    ${copilot-cfg.settingsSeed { copilot = "${llm-agents.copilot-cli}/bin/copilot"; jq = "${pkgs.jq}/bin/jq"; }}
-  '';
+  # Auto-review, PAM denies, no self-update or attribution; see home/cursor.nix.
+  home.activation.cursorSettings = lib.hm.dag.entryAfter ["writeBoundary"] cursor-cfg.settingsSeed;
 
   programs.zsh = {
     initContent = ''

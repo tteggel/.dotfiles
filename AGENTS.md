@@ -25,7 +25,7 @@ NixOS configuration for `thixos`, a WSL2-based development machine.
 
 The top-level `flake.nix` produces a single NixOS configuration (`thixos`):
 
-- **Inputs**: `nixpkgs` (unstable), `nixos-wsl`, `llm-agents` (Claude Code, Antigravity, Codex, Grok, Copilot), `dim-unfocused` (local path flake for custom Zellij)
+- **Inputs**: `nixpkgs` (unstable), `nixos-wsl`, `llm-agents` (Claude Code, Antigravity, Codex, Grok, Cursor), `dim-unfocused` (local path flake for custom Zellij)
 - **Output**: `nixosConfigurations.thixos`
 
 The `dim-unfocused` sub-flake (at `bespoke/zellij/dim-unfocused/`) has its own inputs including a Zellij fork. It produces a custom Zellij binary and a WASM plugin. See `bespoke/zellij/dim-unfocused/AGENTS.md` for deep details on the shader system.
@@ -50,7 +50,8 @@ The configuration embeds several substantial shell applications as `writeShellAp
 
 - **`session-picker`** — Zellij session manager. Lists existing sessions, creates new ones, clones GitHub repos. Launched on shell login.
 - **`command-palette`** — Context-aware fzf command launcher with ~25 commands. Invoked via Zellij keybinding.
-- **`code-session`** — Open the code layout in Zellij (agents launch fresh; resume via each agent's own native picker). Repos under `~/src/github.com/bookcreator/` get `code-copilot.kdl` instead, with two Copilot CLIs (Opus 5.5 and GPT-6.1-Sol, xhigh, autopilot) in place of Claude and Codex; `session-picker` makes the same choice for new sessions.
+- **`code-session`** — Open the code layout in Zellij (agents launch fresh; resume via each agent's own native picker). Work repos (`~/src/github.com/bookcreator/` and `~/src/github.com/KamiHQ/`, `work-dir` in `home/work.nix`) get `code-work.kdl` instead, with Cursor's CLI (auto-review, `home/cursor.nix`) in place of Codex; `session-picker` makes the same choice for new sessions.
+- **`claude`** — Claude Code wrapper (`home/claude.nix`). Picks the login by directory: work repos use the work profile in `~/.claude-work`, everything else the personal one in `~/.claude-personal`. `~/.claude` stays empty because Cursor reads it. It refuses a profile logged in with the other profile's account; the work account is known only by its hash.
 - **`gcloud-switch`**, **`gcloud-reauth`** — GCP project/cluster switching.
 - **`zed`** — Interop wrapper to launch Windows Zed editor from WSL.
 - **`open-browser`** — Opens URLs in Windows Chrome from WSL.
@@ -65,7 +66,7 @@ The configuration embeds several substantial shell applications as `writeShellAp
 
 ### System packages
 
-Dev tools (zellij, git, gh, ripgrep, fd, bat, eza, delta, lazygit, helix, difftastic), cloud tools (gcloud, kubectl), LLM agents (claude-code, antigravity/agy, codex, grok, copilot).
+Dev tools (zellij, git, gh, ripgrep, fd, bat, eza, delta, lazygit, helix, difftastic), cloud tools (gcloud, kubectl), LLM agents (claude-code, antigravity/agy, codex, grok, cursor-agent).
 
 `home/bookcreator.nix` holds the toolchain shared by the BookCreator repos, so they need no devshell of their own: Yarn Classic (it runs under the first `node` on PATH), pnpm, a JRE for the Firebase emulators, a node-gyp toolchain, psql, Docker with an on-demand rootless daemon (`docker-daemon start`), ffmpeg, lefthook and the Playwright 1.63.0 browsers (`PLAYWRIGHT_BROWSERS_PATH`, from the `playwright-web-flake` input, whose tag must match the repos' `@playwright/test`). Node 22 repos: `nix shell nixpkgs#nodejs_22`.
 

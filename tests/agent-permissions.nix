@@ -8,7 +8,6 @@
     }) (pkgs.lib.filterAttrs (name: _: builtins.elem name [
       "codex/requirements.toml"
       "claude-code/managed-settings.json"
-      "github-copilot/managed-settings.json"
     ]) managedFiles);
   });
 in pkgs.runCommand "agent-permissions-check" {

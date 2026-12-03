@@ -1,9 +1,8 @@
-# BookCreator repos run Copilot in place of Claude and Codex. session-picker
-# makes the same choice for the sessions it starts.
+# Work repos (work-dir, home/work.nix) run Cursor in place of Codex, and their
+# Claude pane picks the work login. session-picker makes the same choice for
+# the sessions it starts.
 layout=~/.config/zellij/layouts/code.kdl
-case "$PWD" in
-  "$HOME"/src/github.com/bookcreator/*) layout=~/.config/zellij/layouts/code-copilot.kdl ;;
-esac
+if work-dir; then layout=~/.config/zellij/layouts/code-work.kdl; fi
 
 if [ -z "${ZELLIJ:-}" ]; then
   zellij --layout "$layout"
