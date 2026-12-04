@@ -3,7 +3,7 @@
   "checkpoint_id": "01M9124ZGTGMETYV0DGE5CC0PT",
   "strategy": "manual-commit",
   "branch": "master",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "home/home.nix",
     "tests/rex-workspace.py"
@@ -15,17 +15,24 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "redaction": {
-    "replacements": 375,
+    "replacements": 405,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 4,
+      "credential_value": 6,
       "credentialed_uri": 0,
-      "entropy": 371,
+      "entropy": 401,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
