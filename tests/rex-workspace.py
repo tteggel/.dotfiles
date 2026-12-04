@@ -151,6 +151,62 @@ class Workspace(unittest.TestCase):
         self.assertEqual(self.fingerprint(), before,
                          "entering an already open tool must preserve the split")
 
+    def test_appearance_disables_split_autobalancing(self):
+        # CLI sessions have no UI. Capture the actions sent to the client;
+        # its auto-balancer must not resize our live/summary replacements.
+        source = '''local queued = {}
+rex.client.queue = function(name, args) queued[name] = args end
+assert(loadfile(rex.args.config))()
+local _, err = rex.invoke("zellij_style")
+if err then error(err, 0) end
+return queued
+'''
+        queued = rex("do", "-s", self.sid, "-e", source, "--args",
+                     json.dumps({"config": str(CONFIG)}), "--json", env=self.env)
+        self.assertEqual(queued.get("client.setting.autobalance_splits"), {"value": False},
+                         "client auto-balancing undoes the accordion during summary swaps")
+
+    def test_rapid_focus_keeps_the_accordion_and_processes(self):
+        self.action("code_tool_git", "Git")
+        # A single connection avoids process startup delays between key steps.
+        source = '''local actions = {}
+assert(loadfile(rex.args.config))(function(definition)
+  actions[definition.name] = definition.run
+end)
+for _ = 1, 8 do
+  for _, direction in ipairs({ "down", "down", "up", "up" }) do
+    local window = assert(rex.session.view{}).windows[1]
+    actions.workspace_focus({ session_id = rex.session_id,
+      block_id = window.focused_block_id }, { direction = direction })
+  end
+end
+return true
+'''
+        rex("do", "-s", self.sid, "-e", source, "--args",
+            json.dumps({"config": str(CONFIG)}), "--json", env=self.env)
+        placed = self.placed()
+        r = rects(self.window()["layers"][0]["layout"])
+        self.assertEqual(placed["Git"], self.ids["Git"])
+        for label, height in [("Git", .97), ("Yazi", .015), ("Terminal", .015)]:
+            self.assertAlmostEqual(r[placed[label]][3], height)
+        self.assertNotEqual(placed["Yazi"], self.ids["Yazi"])
+        self.assertNotEqual(placed["Terminal"], self.ids["Terminal"])
+        self.assert_alive()
+
+    def test_queued_focus_resolves_replaced_live_and_summary_blocks(self):
+        self.action("code_tool_git", "Git")
+        stale = {"Git": self.placed()["Git"], "Yazi": self.placed()["Yazi"]}
+        self.action("code_tool_yazi", "Git")
+        # Both IDs have now been detached by an earlier key's expansion.
+        for label, target in [("Git", "Yazi"), ("Yazi", "Terminal")]:
+            with self.subTest(source=label):
+                rex("do", "-s", self.sid, "-b", stale[label], str(CONFIG),
+                    "--action", "workspace_focus", "--args",
+                    json.dumps({"direction": "down"}), "--json", env=self.env)
+                self.assertEqual(self.placed()[target], self.ids[target])
+                self.assertEqual(self.window()["focused_block_id"], self.ids[target])
+        self.assert_alive()
+
     def test_growing_collapsed_tool_opens_a_split(self):
         self.action("code_tool_git", "Git")
         self.action("workspace_resize", grow=True)

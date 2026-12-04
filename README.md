@@ -198,7 +198,9 @@ and paste retain Rex's native Windows behavior outside lock.
   panes, hidden title/header bars and pane controls, inactive-pane dimming, copy
   on selection, and ZedMono NF. Appearance settings belong to the Windows
   client; use the palette's **Pane Headers** and **Show Window Controls**
-  settings to show them again.
+  settings to show them again. Keep **Autobalance Splits** off (the appearance
+  action disables it): summary swaps add and remove panes, so auto-balancing
+  can overwrite accordion heights during fast navigation.
 
 New coding tabs start agents fresh; returning to an existing project keeps its
 programs running. Rex's own restore behavior applies after a server restart.

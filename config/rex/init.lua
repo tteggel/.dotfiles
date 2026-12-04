@@ -570,8 +570,14 @@ action{
   args = { direction = "string" },
   run = function(ctx, args)
     -- Start at this client's pane even when another client changed server focus.
+    -- A queued key can still name the live terminal or summary that the last
+    -- key detached. Resolve its visible partner before asking Rex to focus it.
     if ctx.block_id then
-      checked(rex.session.focus_block{ session_id = ctx.session_id, block_id = ctx.block_id })
+      local window = window_for(ctx)
+      if window then
+        local ws = load_workspace(window)
+        focus_visible(ctx, ws, logical_id(ws, ctx.block_id))
+      end
     end
     checked(rex.session.focus_direction{
       session_id = ctx.session_id, direction = args.direction,
@@ -778,6 +784,9 @@ action{
   category = "Appearance",
   run = function()
     local function set(key, value) rex.client.queue("client.setting." .. key, { value = value }) end
+    -- Summary swaps briefly add/remove panes. Client auto-balancing races the
+    -- explicit accordion heights and turns the strips back into normal splits.
+    set("autobalance_splits", false)
     set("pane_style", "compact")
     set("titlebar_mode", "compact")
     set("show_window_controls", false)
