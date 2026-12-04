@@ -148,8 +148,10 @@ keep the Rex shell guard and launchers. Home Manager installs
 palette and shortcuts from its local Windows server, even when viewing a WSL
 session, so Home Manager also installs a Windows loader at `%AppData%\rex\init.lua`
 that registers the same shortcuts and forwards the custom actions to WSL.
-`rex config check` validates the WSL config. For edits outside a rebuild, use
-`rex config reload` in WSL and **Reload Config** in the Windows palette.
+`rex config check` validates the WSL config. Every rebuild or update reloads
+both servers and the Windows app's shortcuts. For edits outside a rebuild, run
+`bash scripts/reload-rex.sh` after installing the configs. The Windows server
+must reload before the app; **Reload Config** alone can keep old shortcuts.
 
 Existing Zellij terminals remain attached; open a new Rex tab to use native
 panes. Rex shells skip Zellij's auto-attach. `code-session`, `session-picker`,

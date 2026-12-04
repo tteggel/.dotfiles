@@ -6,6 +6,21 @@ set -euo pipefail
 rex() { command rex --autostart=false "$@"; }
 warn() { printf 'Warning: %s\n' "$*" >&2; }
 
+# The Windows app gets its shortcuts from its local server, even while viewing
+# WSL. client.config.reload alone just reads that server's existing keymap.
+# Explicit executable paths also support Windows installs outside the default.
+windows_servers=("$@")
+if [ "${#windows_servers[@]}" -eq 0 ]; then
+  windows_servers=(/mnt/c/Users/*/AppData/Local/Superlogical/Rex/bin/rex-server.exe)
+fi
+for windows_server in "${windows_servers[@]}"; do
+  [ -x "$windows_server" ] || continue
+  "$windows_server" --autostart=false server status >/dev/null 2>&1 || continue
+  echo "==> Reloading Windows Rex server configuration"
+  "$windows_server" --autostart=false config reload ||
+    warn 'Windows Rex server configuration could not be reloaded.'
+done
+
 if ! rex server status >/dev/null 2>&1; then
   exit 0
 fi

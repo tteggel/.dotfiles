@@ -49,6 +49,11 @@ elif name == "rex" and args == ["--autostart=false", "server", "stop"]:
 elif name == "rex" and args == ["--autostart=false", "config", "reload"]:
     if os.environ.get("FAIL_REX_RELOAD"): sys.exit(4)
     (home / "wsl-reloaded").touch()
+elif name == "rex-server.exe" and args == ["--autostart=false", "server", "status"]:
+    sys.exit(0 if (home / "windows-running").exists() else 1)
+elif name == "rex-server.exe" and args == ["--autostart=false", "config", "reload"]:
+    if os.environ.get("FAIL_WINDOWS_SERVER_RELOAD"): sys.exit(6)
+    (home / "windows-reloaded").touch()
 elif name == "rex" and args == ["--autostart=false", "client", "list", "--json"]:
     clients = []
     for ident, kind, platform, state in [
@@ -96,7 +101,7 @@ class Maintenance(unittest.TestCase):
         self.bin.mkdir()
         self.env = dict(os.environ, HOME=str(self.home), PATH=str(self.bin),
                         GIT_CONFIG_NOSYSTEM="1", TEST_GIT=GIT)
-        for name in ("nix", "sudo", "nixos-rebuild", "home-manager", "systemctl", "systemd-run", "rex"):
+        for name in ("nix", "sudo", "nixos-rebuild", "home-manager", "systemctl", "systemd-run", "rex", "rex-server.exe"):
             command = self.bin / name
             command.write_text(f"#!{sys.executable}\n" + HOST_COMMAND)
             command.chmod(0o755)
@@ -126,6 +131,9 @@ class Maintenance(unittest.TestCase):
     def run_script(self, name, *args, **env):
         script = SCRIPTS / name
         self.assertTrue(script.exists(), f"Missing maintenance entry point: {name}")
+        if name == "reload-rex.sh" and not args:
+            # Never reach the real Windows install from the isolated suite.
+            args = (str(self.home / "no-windows-install"),)
         return subprocess.run([BASH, str(script), *args], env=self.env | env,
                               capture_output=True, text=True)
 
@@ -221,6 +229,43 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.home / "calls.jsonl").read_text().count("\n"), 1)
         self.assertFalse((self.home / "wsl-reloaded").exists())
+
+    def test_reload_refreshes_windows_server_before_app_shortcuts(self):
+        self.server("new")
+        (self.home / "windows-running").touch()
+        result = self.run_script("reload-rex.sh", str(self.bin / "rex-server.exe"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.home / "windows-reloaded").exists(),
+                        "Windows server still serves its stale session.switch binding")
+        calls = [json.loads(line) for line in (self.home / "calls.jsonl").read_text().splitlines()]
+        native_reload = calls.index(["rex-server.exe", "--autostart=false", "config", "reload"])
+        app_reload = calls.index(["rex", "--autostart=false", "--client", "client:win-a",
+                                  "do", "client.config.reload"])
+        self.assertLess(native_reload, app_reload)
+
+    def test_reload_refreshes_windows_server_even_when_wsl_server_is_closed(self):
+        (self.home / "windows-running").touch()
+        result = self.run_script("reload-rex.sh", str(self.bin / "rex-server.exe"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.home / "windows-reloaded").exists())
+        self.assertFalse((self.home / "wsl-reloaded").exists())
+
+    def test_reload_leaves_a_closed_windows_server_closed(self):
+        self.server("new")
+        result = self.run_script("reload-rex.sh", str(self.bin / "rex-server.exe"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.home / "windows-reloaded").exists())
+        self.assertTrue((self.home / "wsl-reloaded").exists())
+
+    def test_failed_windows_server_reload_warns_and_continues(self):
+        self.server("new")
+        (self.home / "windows-running").touch()
+        result = self.run_script("reload-rex.sh", str(self.bin / "rex-server.exe"),
+                                 FAIL_WINDOWS_SERVER_RELOAD="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Windows Rex server", result.stderr)
+        self.assertTrue((self.home / "wsl-reloaded").exists())
+        self.assertTrue((self.home / "client-win-a-reloaded").exists())
 
     def test_reload_without_windows_apps_still_refreshes_wsl(self):
         (self.home / "running").touch()
