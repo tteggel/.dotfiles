@@ -385,6 +385,22 @@ assert(loadfile(%s))()
         self.assertEqual((self.root / "state/session-picker/recent").read_text().splitlines(),
                          [str(self.repo)])
 
+    def test_project_opens_with_the_server_service_path(self):
+        # A login shell adds wrapper dependencies to PATH. The real picker
+        # calls Rex from its service environment, where those may be absent.
+        pid = rex("server", "status", "--json")["pid"]
+        environment = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        self.env["PATH"] = next(item[5:].decode() for item in environment if item.startswith(b"PATH="))
+        opened = subprocess.run(["rex", "do", "-s", self.sid, "-b", self.bid, str(self.config),
+                                 "--action", "code_project_open", "--args",
+                                 json.dumps({"cwd": str(self.repo)}), "--json"],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(opened.returncode, 0, opened.stderr)
+        result = json.loads(opened.stdout)
+        window = next(w for w in api("session.view", session_id=self.sid)["windows"]
+                      if w["window_id"] == result["window_id"])
+        self.assertEqual(window["label"], "example-team/example-repo")
+
     def test_directory_without_remote_uses_basename(self):
         directory = self.root / "scratch project"
         directory.mkdir()

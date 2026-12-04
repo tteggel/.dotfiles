@@ -235,6 +235,8 @@ in {
     # symlink, which then explodes with EROFS when `gh auth login` tries to
     # rewrite the file (e.g. to record git_protocol). Let gh own its config.
     gh
+    # Rex invokes this directly from its service PATH, outside shell wrappers.
+    work.workDir
     linear-cli
     wget jq eza bat fd ripgrep fzf zoxide delta lazygit difftastic
     kubectl firebase-tools micro starship nodejs
