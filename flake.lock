@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "addy-agent-skills": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796276778,
+        "narHash": "sha256-AjTH0d/+BcRkmM1Ltzxl8XqJ98ZxBSl5RF6TbUrpgPA=",
+        "owner": "addyosmani",
+        "repo": "agent-skills",
+        "rev": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+        "type": "github"
+      },
+      "original": {
+        "owner": "addyosmani",
+        "repo": "agent-skills",
+        "type": "github"
+      }
+    },
     "anthropic-skills": {
       "flake": false,
       "locked": {
@@ -334,23 +350,6 @@
         "type": "github"
       }
     },
-    "openai-doc-skills": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1776224607,
-        "narHash": "sha256-E4A6dB22rh/C2PKtpGgXKwBaVs+YMaYDtRl20tVjvAE=",
-        "owner": "openai",
-        "repo": "skills",
-        "rev": "e6afb0d74cc75d220df2faf3dd6c635c2dc6a108",
-        "type": "github"
-      },
-      "original": {
-        "owner": "openai",
-        "repo": "skills",
-        "rev": "e6afb0d74cc75d220df2faf3dd6c635c2dc6a108",
-        "type": "github"
-      }
-    },
     "playwright-web-flake": {
       "inputs": {
         "flake-utils": "flake-utils",
@@ -373,6 +372,7 @@
     },
     "root": {
       "inputs": {
+        "addy-agent-skills": "addy-agent-skills",
         "anthropic-skills": "anthropic-skills",
         "dim-unfocused": "dim-unfocused",
         "home-manager": "home-manager",
@@ -382,7 +382,6 @@
         "merman": "merman",
         "nixos-wsl": "nixos-wsl",
         "nixpkgs": "nixpkgs_5",
-        "openai-doc-skills": "openai-doc-skills",
         "playwright-web-flake": "playwright-web-flake",
         "superpowers": "superpowers"
       }

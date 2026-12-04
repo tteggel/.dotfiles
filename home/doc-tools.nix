@@ -1,9 +1,8 @@
 { pkgs }: {
-  # What the document skills shell out to: Claude's docx/pdf/pptx/xlsx (from
-  # the claude.ai skill sync) and Codex's doc/pdf/spreadsheet/slides (from
-  # home/skills.nix). These go on the agent wrappers' PATH, not the user
-  # profile. The skills npm-install their JS libraries (pptxgenjs, docx, ...)
-  # per workspace.
+  # What the document skills (Anthropic's docx/pdf/pptx/xlsx, installed for
+  # every agent by home/skills.nix) shell out to. These go on the agent
+  # wrappers' PATH, not the user profile. The skills npm-install their JS
+  # libraries (pptxgenjs, docx, ...) per workspace.
   tools = with pkgs; [
     (python3.withPackages (ps: with ps; [
       defusedxml

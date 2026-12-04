@@ -11,8 +11,8 @@
   # and ~/.codex/skills (recursively), hooks and permissions in
   # ~/.claude/settings.json, and CLAUDE.md in repositories. No setting turns
   # that off for an authenticated session, so neither Claude profile lives in
-  # ~/.claude (home/claude.nix). It gets the shared skills from ~/.codex/skills
-  # (home/skills.nix).
+  # ~/.claude (home/claude.nix). It gets the shared skills from
+  # ~/.agents/skills (home/skills.nix).
 
   # Merged into cli-config.json on every activation; see settingsSeed.
   pins = {

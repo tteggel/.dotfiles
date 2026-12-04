@@ -31,9 +31,13 @@
     text = ''exec codex ${lib.concatStringsSep " " (mcp.codexArgs ++ codex-cfg.configArgs)} "$@"'';
   };
   # Work repositories only; see home/cursor.nix. The doc tools serve the
-  # OpenAI document skills it reads from ~/.codex/skills.
+  # document skills (home/skills.nix), as for every agent.
   cursor-agent = cursor-cfg.wrapper { extraInputs = docTools.tools; };
-  agy = llm-agents.antigravity-cli;
+  agy = pkgs.writeShellApplication {
+    name = "agy";
+    runtimeInputs = [ llm-agents.antigravity-cli ] ++ docTools.tools;
+    text = ''exec agy "$@"'';
+  };
   grok = llm-agents.grok;
   # llm-agents builds only cmd/entire, but upstream releases also ship
   # git-remote-entire, the git remote helper for entire:// URLs.
@@ -114,7 +118,7 @@
     '';
   });
   expectedDotfiles = [
-    ".ssh" ".cache" ".local" ".config" ".claude" ".claude-personal" ".claude-work" ".cursor" ".gemini" ".grok"
+    ".ssh" ".cache" ".local" ".config" ".agents" ".claude" ".claude-personal" ".claude-work" ".cursor" ".gemini" ".grok"
     ".zsh_history" ".zoxide.db" ".zoxide.db.zo" ".sudo_as_admin_successful"
     ".init-gh-completed" ".zcompdump*" ".zsh_sessions" ".wget-hsts" "src"
     ".nix-profile" ".nix-defexpr" ".nix-channels"

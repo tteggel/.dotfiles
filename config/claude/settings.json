@@ -10,6 +10,7 @@
     "defaultMode": "auto"
   },
   "skipAutoPermissionPrompt": true,
+  "syncClaudeAiSkills": false,
   "statusLine": {
     "type": "command",
     "command": "claude-statusline"

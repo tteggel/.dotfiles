@@ -7,11 +7,14 @@
   # in /etc/claude-code apply to both.
   #
   # Neither profile uses Claude's default ~/.claude. Cursor, which runs in work
-  # repositories, always reads ~/.claude/skills (recursively, so the claude.ai
-  # skill sync's Anthropic skills too) and the hooks and permissions in
-  # ~/.claude/settings.json (home/cursor.nix). Kept empty, ~/.claude gives work
-  # Cursor nothing personal, and a claude started without this wrapper finds
-  # no login rather than either account's.
+  # repositories, always reads ~/.claude/skills (recursively) and the hooks and
+  # permissions in ~/.claude/settings.json (home/cursor.nix). Kept empty,
+  # ~/.claude gives work Cursor nothing personal, and a claude started without
+  # this wrapper finds no login rather than either account's.
+  #
+  # Both profiles get the same skills, from home/skills.nix. The claude.ai
+  # skill sync is off (syncClaudeAiSkills in config/claude/settings.json): it
+  # gave only the account that has it a different set from every other agent.
   profiles = {
     personal = {
       dir = ".claude-personal";

@@ -33,9 +33,9 @@
     # follows, so the patched browsers rebuild only when this tag moves.
     playwright-web-flake.url = "github:pietdevries94/playwright-web-flake/1.63.0";
 
-    # Agent skills (SKILL.md format, shared by Claude / Codex / Antigravity).
-    # Add new GitHub-sourced skills here as `flake = false` inputs, then
-    # reference them from `home/skills.nix`.
+    # Agent skills (SKILL.md format, shared by Claude, Codex, Cursor and
+    # Antigravity). Add new GitHub-sourced skills here as `flake = false`
+    # inputs, then reference them from `home/skills.nix`.
     superpowers = {
       url = "github:obra/superpowers";
       flake = false;
@@ -44,11 +44,8 @@
       url = "github:anthropics/skills";
       flake = false;
     };
-    # OpenAI's Codex document skills (doc, pdf, spreadsheet, slides). Pinned to
-    # the last revision that has all four: upstream removed doc, spreadsheet
-    # and slides in April/May 2026.
-    openai-doc-skills = {
-      url = "github:openai/skills/e6afb0d74cc75d220df2faf3dd6c635c2dc6a108";
+    addy-agent-skills = {
+      url = "github:addyosmani/agent-skills";
       flake = false;
     };
   };
