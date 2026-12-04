@@ -195,8 +195,10 @@ and paste retain Rex's native Windows behavior outside lock.
   coding tab or opens the project in a new one, titled `org/repo` from the Git
   origin. It also clones GitHub repos into `~/src/github.com/org/repo`.
 - Run **Apply Zellij-style appearance** once from the native palette for compact
-  panes, hidden title/header bars and pane controls, inactive-pane dimming, copy
-  on selection, and ZedMono NF. Appearance settings belong to the Windows
+  panes, hidden title/header bars and pane controls, inactive-pane dimming, an
+  accent edge on the active pane, copy on selection, and ZedMono NF. Rex's
+  dimming fades text only; no setting darkens an inactive pane's background.
+  Appearance settings belong to the Windows
   client; use the palette's **Pane Headers** and **Show Window Controls**
   settings to show them again. Keep **Autobalance Splits** off (the appearance
   action disables it): summary swaps add and remove panes, so auto-balancing

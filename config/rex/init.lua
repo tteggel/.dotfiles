@@ -794,7 +794,11 @@ action{
     for _, button in ipairs({ "split_right", "split_down", "float", "maximize", "minimize", "close" }) do
       set("pane_buttons." .. button, false)
     end
-    set("inactive_pane_dim_amount", 0.4)
+    -- Rex's dim fades only the text of inactive panes, never their background,
+    -- so an accent edge marks the active pane instead.
+    set("inactive_pane_dim_amount", 0.6)
+    set("highlight_active_pane_edges", true)
+    set("active_pane_highlight_opacity", 0.6)
     set("copy_on_select", true)
     set("font_family", "ZedMono NF")
     set("font_size", 11)
