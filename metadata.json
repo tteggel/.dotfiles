@@ -3,7 +3,7 @@
   "checkpoint_id": "01M90WSY3T5ESX9Q4PE5K8AK8R",
   "strategy": "manual-commit",
   "branch": "master",
-  "checkpoints_count": 4,
+  "checkpoints_count": 6,
   "files_touched": [
     "README.md",
     "config/rex/init.lua",
@@ -15,10 +15,12 @@
     "scripts/code-session.sh",
     "scripts/command-palette.sh",
     "scripts/rebuild-system.sh",
+    "scripts/reload-rex.sh",
     "scripts/restart-rex.sh",
     "scripts/session-picker.sh",
     "scripts/update-system.sh",
     "tests/rex-maintenance.py",
+    "tests/rex-picker.py",
     "tests/rex-workspace.py"
   ],
   "sessions": [
@@ -28,24 +30,31 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 163163,
+    "input_tokens": 354135,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 7267840,
-    "output_tokens": 57717,
-    "api_call_count": 56
+    "cache_read_tokens": 14651904,
+    "output_tokens": 106285,
+    "api_call_count": 116
   },
   "redaction": {
-    "replacements": 719,
+    "replacements": 955,
     "layers": {
       "betterleaks": 17,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 10,
+      "credential_value": 12,
       "credentialed_uri": 0,
-      "entropy": 729,
+      "entropy": 963,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0

@@ -1,0 +1,17 @@
+next on the rex port: I need an experience close to the session start picker that I have in zellij. I almost always use the recent sessions or the clone from GH option. the current manual typing of a path is awkward
+
+---
+
+i'd like the title of the rex tab to be the org/repo too as part of this work.
+
+---
+
+right now it's just "code"
+
+---
+
+i'd like a rebuild to run those things
+
+---
+
+same with an update right, should be sharing the rebuild code
