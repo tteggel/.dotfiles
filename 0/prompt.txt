@@ -1,0 +1,11 @@
+there are some reliability issues with the rex accordion customisation. moving up and down the stack quickly seems to cause them to lose their accordion state and revert to plain splits.
+
+---
+
+<send_user_message_question_reply>
+[{"answer":"Ctrl+Shift+J/K","question":"When it loses the accordion, are you using Ctrl+Shift+J/K, the mouse, or another shortcut?","questionItemId":"[\"request_user_input_async\",\"call_583157d7488b40688f9ebb3320c959e0\",0]"}]
+</send_user_message_question_reply>
+
+---
+
+nice, commit it please
