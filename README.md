@@ -184,7 +184,9 @@ and paste retain Rex's native Windows behavior outside lock.
   while visible; hidden strips do no work. The original terminals keep running
   off-layout.
 - Focusing or expanding a collapsed tool takes space from the largest tool,
-  keeping tools that have been grown into splits. Growing a strip turns it into
+  keeping tools that have been grown into splits. Moving focus into the tools
+  from the left returns to the tool last left while it is still open, otherwise
+  the expanded one, rather than Rex's nearest strip. Growing a strip turns it into
   a normal split, and shrinking it back restores its summary. Opposite resize
   and swap steps retrace exact previous layouts, even across reloads and
   reconnects; any other layout change starts a new sequence. Closing a summary
