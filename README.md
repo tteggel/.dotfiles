@@ -23,8 +23,8 @@ wsl -d thixos
 Repositories under `~/src/github.com/bookcreator/` and `~/src/github.com/KamiHQ/`
 (`home/work.nix`) are work:
 
-- `code-session` and `session-picker` open them with `code-work.kdl`. That layout
-  has Cursor's CLI in place of Codex, on the work Cursor login.
+- The Rex coding workspace uses Cursor's CLI in place of Codex, on the work
+  Cursor login.
 - The `claude` wrapper picks the Claude login by the directory it starts in. Work
   repositories use the work login in `~/.claude-work`. Everything else uses the
   personal login in `~/.claude-personal`. `CLAUDE_PROFILE=work` or `=personal`
@@ -62,16 +62,14 @@ sudo nixos-rebuild switch --flake ~/src/github.com/tteggel/.dotfiles#thixos
 ```
 (Inside yoloixos this is intentionally impossible.)
 
-The palette's **Update system** command refreshes both flake lockfiles (including
-the Rex snapshot input) and `home/entire-plugins.json`, rebuilds, then commits and pushes those pins. It
-follows the configured branches and tags; it does not choose newer release tags
-or rebase the Zellij shader fork onto upstream.
+The palette's **Update system** command refreshes `flake.lock` (including the
+Rex snapshot input) and `home/entire-plugins.json`, rebuilds, then commits and
+pushes those pins. It follows the configured branches and tags; it does not
+choose newer release tags.
 
 Manual upgrades also cover merman's release tag in `flake.nix`, Linear's version
 and archive hash in `home/home.nix`, the Node major in `templates/nodejs/flake.nix`,
-and the actions in `.github/workflows/build.yml`. For Zellij, follow the
-local-build and lockfile steps in
-[the shader guide](bespoke/zellij/dim-unfocused/AGENTS.md). Keep
+and the actions in `.github/workflows/build.yml`. Keep
 Playwright's tag matched to the BookCreator test lockfile, and retain the OpenAI
 document-skills revision while newer revisions omit the installed skills.
 
@@ -142,8 +140,8 @@ do not survive. See
 
 ### Configuration
 
-Apply this configuration through `nixos-rebuild switch` so later system switches
-keep the Rex shell guard and launchers. Home Manager installs
+Apply this configuration through `nixos-rebuild switch` to install the Rex
+service and workspace helpers. Home Manager installs
 `config/rex/init.lua` on the WSL server. The Windows preview currently reads its
 palette and shortcuts from its local Windows server, even when viewing a WSL
 session, so Home Manager also installs a Windows loader at `%AppData%\rex\init.lua`
@@ -153,10 +151,9 @@ both servers and the Windows app's shortcuts. For edits outside a rebuild, run
 `bash scripts/reload-rex.sh` after installing the configs. The Windows server
 must reload before the app; **Reload Config** alone can keep old shortcuts.
 
-Existing Zellij terminals remain attached; open a new Rex tab to use native
-panes. Rex shells skip Zellij's auto-attach. `code-session`, `session-picker`,
-and `command-palette` use native Rex actions when called inside Rex. The
-remote-Zellij and WSL seed workflows remain available in Zellij.
+Shell logins open a normal shell. Inside Rex, `code-session` opens a coding
+workspace, `session-picker` opens the project picker, and `command-palette`
+opens the native palette. The sandbox profile has plain shells and agent tools.
 
 This Windows preview was verified with **Client: Remote Control** enabled.
 Disabling it caused the forwarded workspace shortcuts to stop responding in
@@ -171,8 +168,8 @@ stop dispatching even though the same actions still work in the palette.
 ### Workspace
 
 **Ctrl+Shift+/** lists every binding. It is generated from the `bindings` table
-in `config/rex/init.lua`, the one place to change a key. Workspace keys match
-Zellij's shared Ctrl+Shift bindings; ordinary Ctrl+D/G/K/N/P/F/[ / ] remain
+in `config/rex/init.lua`, the one place to change a key. Workspace keys use
+Ctrl+Shift bindings; ordinary Ctrl+D/G/K/N/P/F/[ / ] remain
 available to terminal applications. Locked mode (Ctrl+Shift+G) passes workspace
 and Windows Rex shortcuts to the terminal, and Escape does not unlock it. Copy
 and paste retain Rex's native Windows behavior outside lock.
@@ -180,9 +177,9 @@ and paste retain Rex's native Windows behavior outside lock.
 - The **coding workspace** (Ctrl+Alt+Shift+T, or `code-session`) opens in the
   focused terminal's directory: Claude above Codex on the left, and Git, Yazi
   and a terminal on the right. Work directories use Cursor instead of Codex,
-  with the same model and login policy as Zellij. Git starts expanded; the
-  other tools collapse to one-line summary strips showing the tool, directory,
-  Git branch and change count, and foreground program. A strip redraws when its
+  using the model in `config/rex/init.lua` and the work login. Git starts
+  expanded; the other tools collapse to one-line summary strips showing the
+  tool, directory, Git branch and change count, and foreground program. A strip redraws when its
   tool's directory or program changes and re-reads Git status every few seconds
   while visible; hidden strips do no work. The original terminals keep running
   off-layout.
@@ -193,10 +190,10 @@ and paste retain Rex's native Windows behavior outside lock.
   reconnects; any other layout change starts a new sequence. Closing a summary
   also closes its hidden terminal; closing a Rex tab closes its hidden tools.
 - The **project picker** (Ctrl+Shift+O, or `session-picker`) lists recent
-  projects first, from the same history as Zellij. It returns to an existing
-  coding tab or opens the project in a new one, titled `org/repo` from the Git
-  origin. It also clones GitHub repos into `~/src/github.com/org/repo`.
-- Run **Apply Zellij-style appearance** once from the native palette for compact
+  projects first, with history kept across server restarts. It returns to an
+  existing coding tab or opens the project in a new one, titled `org/repo` from
+  the Git origin. It also clones GitHub repos into `~/src/github.com/org/repo`.
+- Run **Apply workspace appearance** once from the native palette for compact
   panes, hidden title/header bars and pane controls, inactive-pane dimming, an
   accent edge on the active pane, copy on selection, and ZedMono NF. Rex's
   dimming fades text only; no setting darkens an inactive pane's background.
@@ -385,11 +382,9 @@ grep rdp_allocate_shared_memory /mnt/wslg/weston.log      # no "Failed to open"
 
 ## Spawn a new WSL distro from inside thixos
 
-Open the session-picker and press **Ctrl+Y** ("Create from seed"). It prompts
-for a name, downloads the latest `seed.wsl` from GitHub Releases, runs
-`wsl.exe --import`, and launches it — landing you back at the t/y prompt
-inside the new distro. Locally-installed distros also show up in the
-session-picker (`wsl/<name>`) for quick attach.
+Run `wsl-spawn`. It prompts for a name, downloads the latest `seed.wsl` from
+GitHub Releases, runs `wsl.exe --import`, and launches it — landing you back at
+the t/y prompt inside the new distro. Use `wsl.exe -d <name>` to return to it.
 
 ## Install (Ubuntu / Non-NixOS Standalone)
 

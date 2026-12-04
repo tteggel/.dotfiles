@@ -253,6 +253,20 @@ local function column_tools(window, ws, focused)
   return tools, heights, selected
 end
 
+-- Where focus enters the tool column from outside it: the tool last left if it
+-- is still open, otherwise the expanded one. Rex itself would pick the nearest
+-- pane, often a one-row strip at the column's end.
+local function selected_tool(window, ws)
+  local tools, heights = column_tools(window, ws)
+  if not tools then return nil end
+  local largest = 1
+  for i, tool in ipairs(tools) do
+    if tool.id == ws.selected and not is_collapsed(heights[i]) then return tool.id end
+    if heights[i] > heights[largest] then largest = i end
+  end
+  return tools[largest].id
+end
+
 local function largest_other(heights, selected)
   local largest
   for i, height in ipairs(heights) do
@@ -518,8 +532,7 @@ action{
   end,
 }
 
--- Rex has no Zellij swap-layout templates. Cycle native arrangements while
--- keeping every existing terminal process and the focused block alive.
+-- Cycle arrangements while keeping terminal processes and focus alive.
 action{
   name = "workspace_next_layout",
   title = "Next pane layout: columns / rows / main and stack",
@@ -569,23 +582,33 @@ action{
   category = "Development",
   args = { direction = "string" },
   run = function(ctx, args)
-    -- Start at this client's pane even when another client changed server focus.
-    -- A queued key can still name the live terminal or summary that the last
-    -- key detached. Resolve its visible partner before asking Rex to focus it.
-    if ctx.block_id then
-      local window = window_for(ctx)
-      if window then
-        local ws = load_workspace(window)
-        focus_visible(ctx, ws, logical_id(ws, ctx.block_id))
+    local window = window_for(ctx)
+    local ws, state, source
+    if window then
+      ws, state = load_workspace(window)
+      source = logical_id(ws, ctx.block_id or window.focused_block_id)
+      -- Start at this client's pane even when another client changed server
+      -- focus. A queued key can still name the live terminal or summary that
+      -- the last key detached. Resolve its visible partner before focusing it.
+      if ctx.block_id then focus_visible(ctx, ws, source) end
+      -- Remember the tool being left, so focus can come back to it.
+      if ws.tools[source] and ws.selected ~= source then
+        ws.selected = source
+        save_workspace(state)
       end
     end
     checked(rex.session.focus_direction{
       session_id = ctx.session_id, direction = args.direction,
     })
-    local window = window_for({ session_id = ctx.session_id })
+    window = window_for({ session_id = ctx.session_id })
     if window then
       local block, layer = find_block(window, window.focused_block_id)
       if block and layer.kind == "tiled" and is_tool(block.label) then
+        local target = ws and logical_id(ws, block.block_id)
+        if source and target and not ws.tools[source] and ws.tools[target] then
+          target = selected_tool(window, ws) or target
+          return expand_tool({ session_id = ctx.session_id, block_id = target }, ws.tools[target].label)
+        end
         return expand_tool({ session_id = ctx.session_id, block_id = block.block_id }, block.label)
       end
     end
@@ -597,7 +620,7 @@ local function session_picker()
 end
 
 local function remember_project(cwd)
-  -- Share Zellij's durable MRU. A state-write failure must not block opening.
+  -- A history-write failure must not block opening a project.
   rex.exec({ session_picker(), "--record", cwd })
 end
 
@@ -619,17 +642,15 @@ action{
   args = { cwd = "string?", client_id = "string?" },
   run = function(ctx, args)
     local cwd = cwd_for(ctx, args)
-    -- Reuse the same directory policy as the agent wrappers and Zellij.
+    -- Use the same directory policy as the agent wrappers.
     local work = checked(rex.exec({ "work-dir", cwd }))
     local second = work.ok and "Cursor" or "Codex"
-    -- Same model as config/zellij/layouts/code-work.kdl; change both together.
     local command = work.ok
       and { "cursor-agent", "--model", "gemini-4-neon[context=1m,reasoning_effort=xhigh]" }
       or { "codex" }
     local result = checked(rex.session.new_window{
       session_id = ctx.session_id,
       window_label = project_title(cwd),
-      -- Zellij's left column is 55%, with two agents stacked vertically.
       -- Start with Git expanded and the other tools as small labeled strips.
       layout = rex.layout.horizontal(0.55,
         rex.layout.vertical(0.5,
@@ -695,7 +716,7 @@ action{
       session_id = ctx.session_id, window_id = window and window.window_id,
       bounds = { 0.12, 0.12, 0.76, 0.76 }, focus = true,
       layout = pane("Projects", cwd_for(ctx), { "bash", "-c", [[
-"$1" --rex-picker "$2" "$3"
+"$1" --pick "$2" "$3"
 status=$?
 if [ "$status" -ne 0 ]; then
   printf '\nPicker failed (exit %s). Press Enter to close.\n' "$status"
@@ -779,8 +800,8 @@ end
 -- Appearance settings are client-owned. Apply once from the command palette;
 -- keeping them in an action avoids resetting a client's choices on reload.
 action{
-  name = "zellij_style",
-  title = "Apply Zellij-style appearance",
+  name = "workspace_appearance",
+  title = "Apply workspace appearance",
   category = "Appearance",
   run = function()
     local function set(key, value) rex.client.queue("client.setting." .. key, { value = value }) end
@@ -811,7 +832,7 @@ action{
   title = "Lock workspace keys",
   category = "Pane",
   run = function()
-    -- Zellij switches out of scroll mode when locking rather than stacking it.
+    -- Leave scroll mode before locking workspace keys.
     rex.client.queue("pane.copy_mode.exit")
     rex.client.queue("client.mode.enter", { name = "locked" })
   end,
@@ -835,8 +856,7 @@ local client_shortcuts = {
 for _, key in ipairs(client_shortcuts) do
   rex.bind("locked/" .. key, "pane.send_key", { key = key })
 end
--- These native defaults consume ordinary shell/editor controls. Zellij's
--- clear-defaults setup leaves them with the terminal, so do the same here.
+-- Keep ordinary shell/editor controls available to terminal applications.
 for _, key in ipairs({ "ctrl+d", "ctrl+g", "ctrl+k", "ctrl+n", "ctrl+p", "ctrl+f", "ctrl+[", "ctrl+]" }) do
   rex.bind(key, "pane.send_key", { key = key })
 end
@@ -903,7 +923,6 @@ local bindings = {
 local help_notes = {
   "Collapsed tools show directory and Git summaries; their programs keep running.",
   "Growing a strip opens a split; moving focus keeps other open splits.",
-  "Layout cycling uses Rex arrangements, not Zellij swap layouts.",
   "Project picker: Ctrl+G GitHub, Ctrl+N local, Ctrl+U remote, Ctrl+R sessions.",
   "Existing projects reuse their tab; coding tabs show org/repo.",
 }

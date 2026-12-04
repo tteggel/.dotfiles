@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
 
-# Bump every lockfile this flake owns, switch to the result, then commit.
-#
-# `nix flake update` at the top level does NOT recurse into `path:` inputs: a
-# path input's transitive deps are read from *that* flake's own flake.lock, so
-# the bespoke/zellij/dim-unfocused subtree (zellij-src, rust-overlay, and the
-# nixpkgs zellij is built against) silently froze while the rest of the system
-# moved on. Update the child lock first, then the top level, so the top-level
-# resolve picks up the new subtree.
+# Bump the flake inputs and Entire plugins, switch to the result, then commit.
 #
 # The Entire plugins are pinned in their own lockfile, home/entire-plugins.json
 # (see home/entire-plugins.nix for why), which is bumped here too.
@@ -15,9 +8,8 @@
 set -euo pipefail
 
 DOTFILES="$HOME/src/github.com/tteggel/.dotfiles"
-CHILD="bespoke/zellij/dim-unfocused"
 PLUGINS="home/entire-plugins.json"
-LOCKS=("flake.lock" "$CHILD/flake.lock" "$PLUGINS")
+LOCKS=("flake.lock" "$PLUGINS")
 
 # Refuse to run over lock edits that aren't committed yet — this script ends in
 # a commit of exactly these files, and would otherwise sweep them up.
@@ -27,9 +19,6 @@ for lock in "${LOCKS[@]}"; do
     exit 1
   fi
 done
-
-echo "==> Updating $CHILD/flake.lock"
-nix flake update --flake "$DOTFILES/$CHILD"
 
 echo "==> Updating flake.lock"
 nix flake update --flake "$DOTFILES"

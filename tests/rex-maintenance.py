@@ -110,7 +110,7 @@ class Maintenance(unittest.TestCase):
         (self.repo / "scripts").mkdir()
         for script in ("rebuild-system.sh", "restart-rex.sh"):
             shutil.copyfile(SCRIPTS / script, self.repo / "scripts" / script)
-        for path in ("flake.lock", "bespoke/zellij/dim-unfocused/flake.lock", "home/entire-plugins.json"):
+        for path in ("flake.lock", "home/entire-plugins.json"):
             f = self.repo / path
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text("{}\n")
@@ -153,6 +153,9 @@ class Maintenance(unittest.TestCase):
         self.assertTrue(any(arg.startswith("--on-active=") for arg in job["args"]),
                         "restart must be delayed in an independent unit")
         self.assertEqual(job["args"][-2:], [str(self.repo / "scripts/restart-rex.sh"), "--now"])
+        calls = [json.loads(line) for line in (self.home / "calls.jsonl").read_text().splitlines()]
+        updates = [call for call in calls if call[:3] == ["nix", "flake", "update"]]
+        self.assertEqual(updates, [["nix", "flake", "update", "--flake", str(self.repo)]])
 
     def test_current_pins_still_restart_a_stale_server(self):
         self.server("old")

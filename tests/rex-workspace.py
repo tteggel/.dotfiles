@@ -16,7 +16,11 @@ PROBE = "import os,tty;tty.setraw(0);print('LIVE TOOL READY\\r',flush=True)\nwhi
 
 
 def rex(*args, env=None):
-    return json.loads(subprocess.check_output(["rex", *args], text=True, env=env))
+    # Tests target disposable sessions explicitly. An inherited terminal block
+    # can make Rex resolve --block against the launcher's session instead.
+    environment = dict(os.environ if env is None else env)
+    environment.pop("REX_BLOCK", None)
+    return json.loads(subprocess.check_output(["rex", *args], text=True, env=environment))
 
 
 def api(method, **args):
@@ -157,7 +161,7 @@ class Workspace(unittest.TestCase):
         source = '''local queued = {}
 rex.client.queue = function(name, args) queued[name] = args end
 assert(loadfile(rex.args.config))()
-local _, err = rex.invoke("zellij_style")
+local _, err = rex.invoke("workspace_appearance")
 if err then error(err, 0) end
 return queued
 '''
@@ -206,6 +210,26 @@ return true
                 self.assertEqual(self.placed()[target], self.ids[target])
                 self.assertEqual(self.window()["focused_block_id"], self.ids[target])
         self.assert_alive()
+
+    def test_entering_the_tools_keeps_the_selected_tool(self):
+        # From Codex, Rex's nearest pane to the right is the bottom strip.
+        self.action("code_tool_yazi", "Git")
+        for label, direction in [("Yazi", "left"), ("Claude", "down"), ("Codex", "right")]:
+            self.action("workspace_focus", label, direction=direction)
+        self.assertEqual(self.window()["focused_block_id"], self.ids["Yazi"])
+        r = rects(self.window()["layers"][0]["layout"])
+        self.assertAlmostEqual(r[self.ids["Yazi"]][3], .97)
+        self.assert_alive()
+
+    def test_entering_the_tools_returns_to_the_last_open_split(self):
+        self.action("code_tool_yazi", "Git")
+        self.action("workspace_resize", "Terminal", grow=True)
+        before = self.fingerprint()
+        self.action("workspace_focus", "Yazi", direction="left")
+        self.action("workspace_focus", "Codex", direction="right")
+        self.assertEqual(self.window()["focused_block_id"], self.ids["Yazi"],
+                         "the open Terminal split is nearer, but Yazi was the tool left")
+        self.assertEqual(self.fingerprint(), before)
 
     def test_growing_collapsed_tool_opens_a_split(self):
         self.action("code_tool_git", "Git")

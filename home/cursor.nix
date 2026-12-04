@@ -1,6 +1,6 @@
 { pkgs, lib, cursor-agent, mcp, agentPermissions, work }: let
-  # Cursor's CLI agent runs only in work repositories (the code-work Zellij
-  # layout), on the work login, so it has one config directory. Facts below
+  # Cursor's CLI agent runs only in work repositories, on the work login,
+  # so it has one config directory. Facts below
   # are from cursor-agent 2026.11.22's bundle.
   #
   # Login: no keyring on WSL (no secret-tool), so the token falls back to

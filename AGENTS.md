@@ -1,83 +1,84 @@
 # .dotfiles
 
-NixOS configuration for `thixos`, a WSL2-based development machine.
+NixOS and Home Manager configuration for `thixos`, a WSL2 development machine,
+and `yoloixos`, a restricted agent sandbox. Rex is the development workspace.
 
-## Repository Structure
+## Repository structure
 
-```
-.dotfiles/
-├── flake.nix              # Top-level flake: NixOS config + inputs
-├── flake.lock
-├── nixos/
-│   └── configuration.nix  # System config (~700 lines, the core of everything)
-├── config/
-│   ├── zellij/            # Zellij config, layouts, plugin config
-│   ├── starship.toml      # Shell prompt
-│   └── windows-terminal.json # Terminal emulator (runs on Windows, copied via script)
-├── bespoke/
-│   └── zellij/
-│       └── dim-unfocused/ # Custom Zellij build + shader plugin (has its own AGENTS.md)
-├── templates/             # Nix flake templates
-└── .zshrc, .gitconfig, etc.
-```
+- `flake.nix`, `flake.lock` — pinned inputs, NixOS configurations (`thixos`,
+  `yoloixos`, `seed`), standalone Home Manager profiles (`thom@nix`, `agent@nix`),
+  and checks.
+- `nixos/` — OS configuration, WSL bootstrap, networking, isolation, and managed
+  agent policies.
+- `home/home.nix`, `home/agent.nix` — personal and sandbox user environments.
+- `home/rex.nix` — Rex service, workspace helpers, Windows loader installation,
+  and configuration reloads on activation.
+- `config/rex/` — native workspace actions, bindings, Windows forwarding loader,
+  and collapsed-tool summaries.
+- `config/` — shell prompt, editor/tool settings, and Windows configuration.
+- `scripts/` — shell applications packaged with `writeShellApplication`.
+- `tests/` — Rex maintenance, picker, live workspace, and agent policy checks.
+- `templates/` — development flake templates.
 
-## How It Builds
-
-The top-level `flake.nix` produces a single NixOS configuration (`thixos`):
-
-- **Inputs**: `nixpkgs` (unstable), `nixos-wsl`, `llm-agents` (Claude Code, Antigravity, Codex, Grok, Cursor), `dim-unfocused` (local path flake for custom Zellij)
-- **Output**: `nixosConfigurations.thixos`
-
-The `dim-unfocused` sub-flake (at `bespoke/zellij/dim-unfocused/`) has its own inputs including a Zellij fork. It produces a custom Zellij binary and a WASM plugin. See `bespoke/zellij/dim-unfocused/AGENTS.md` for deep details on the shader system.
-
-### Deploying changes
+## Deploying changes
 
 ```bash
-# For NixOS
+# NixOS
 sudo nixos-rebuild switch --flake ~/src/github.com/tteggel/.dotfiles#thixos
 
-# For Standalone / Ubuntu
+# Standalone / Ubuntu
 home-manager switch --impure --flake ~/src/github.com/tteggel/.dotfiles#thom@nix
 ```
 
-## configuration.nix and home.nix
+The palette's Update system command updates `flake.lock` and
+`home/entire-plugins.json`, rebuilds, then commits and pushes those pins.
+Rebuild system applies the existing pins. Both reload configurations during
+activation and schedule a Rex restart afterward only when needed; see the README.
 
-This is the heart of the system. `nixos/configuration.nix` sets up OS-level features, while `home/home.nix` defines the user environment:
+## Workspace and shell
 
-### Custom shell scripts (in home.nix)
+Shell logins open normally. Rex runs as a personal user service, accessed from
+the Windows app. `config/rex/init.lua` owns workspace actions and keybindings;
+its binding table also generates Ctrl+Shift+/ help.
 
-The configuration embeds several substantial shell applications as `writeShellApplication` derivations:
+- `session-picker` opens the Rex project picker. It offers recent projects,
+  local directory search, GitHub/URL cloning, and Rex session switching.
+  History lives in `$XDG_STATE_HOME/session-picker/recent` (default
+  `~/.local/state/session-picker/recent`).
+- `code-session` opens the Rex coding workspace. Work repositories use Cursor
+  instead of Codex; agents start fresh, and existing project tabs keep running.
+- `command-palette` opens Rex's native palette.
+- `work-dir` (`home/work.nix`) identifies repositories under
+  `~/src/github.com/bookcreator/` and `~/src/github.com/KamiHQ/`.
+- `claude` (`home/claude.nix`) selects work or personal credentials by directory.
+  It refuses a profile logged in with the other account; the work account is
+  known only by its hash. `~/.claude` stays empty because Cursor reads it.
+- `gcloud-switch`, `gcloud-reauth`, `gcloud-iap-ssh` provide GCP helpers.
+- `wsl-spawn` imports and launches a fresh seed distro.
+- `zed` and `open-browser` launch Windows applications from WSL.
 
-- **`session-picker`** — Zellij session manager. Lists existing sessions, creates new ones, clones GitHub repos. Launched on shell login.
-- **`command-palette`** — Context-aware fzf command launcher with ~25 commands. Invoked via Zellij keybinding.
-- **`code-session`** — Open the code layout in Zellij (agents launch fresh; resume via each agent's own native picker). Work repos (`~/src/github.com/bookcreator/` and `~/src/github.com/KamiHQ/`, `work-dir` in `home/work.nix`) get `code-work.kdl` instead, with Cursor's CLI (auto-review, `home/cursor.nix`) in place of Codex; `session-picker` makes the same choice for new sessions.
-- **`claude`** — Claude Code wrapper (`home/claude.nix`). Picks the login by directory: work repos use the work profile in `~/.claude-work`, everything else the personal one in `~/.claude-personal`. `~/.claude` stays empty because Cursor reads it. It refuses a profile logged in with the other profile's account; the work account is known only by its hash.
-- **`gcloud-switch`**, **`gcloud-reauth`** — GCP project/cluster switching.
-- **`zed`** — Interop wrapper to launch Windows Zed editor from WSL.
-- **`open-browser`** — Opens URLs in Windows Chrome from WSL.
+Zsh uses Starship, Zoxide, fzf, and terminal titles showing `repo:branch`.
+`EDITOR` / `VISUAL` use Helix; `MANPAGER` uses bat. `NODE_OPTIONS` preloads
+`config/node/ipv4-listen.js` so host-less Node listeners bind IPv4; see the
+README's WSL networking section. Agent wrappers load direnv without relying
+on an interactive prompt hook.
 
-### Shell environment (zsh)
+`home/bookcreator.nix` supplies the shared BookCreator toolchain: Yarn Classic
+(using the first `node` on PATH), pnpm, a JRE for Firebase emulators, node-gyp
+build tools, psql, on-demand rootless Docker (`docker-daemon start`), ffmpeg,
+lefthook, and Playwright browsers. Keep the `playwright-web-flake` input's tag
+matched to the repositories' `@playwright/test` version. For Node 22 repositories,
+use `nix shell nixpkgs#nodejs_22`.
 
-- Starship prompt
-- Auto-attaches to Zellij on login
-- Zoxide + fzf for directory navigation
-- Dynamic pane titles (`repo:branch` format via precmd/preexec hooks)
-- Environment: `ZELLIJ_CONFIG_DIR`, `BROWSER`, `EDITOR` / `VISUAL` (hx/Helix), `MANPAGER` (bat), `NODE_OPTIONS` (preloads `config/node/ipv4-listen.js` so host-less Node `listen` binds IPv4, see the README's WSL networking section)
+## Verification
 
-### System packages
+- `nix build .#checks.x86_64-linux.rex-scripts` runs isolated maintenance and
+  project-picker tests.
+- `python3 tests/rex-workspace.py` exercises the running Rex server using
+  disposable sessions, preserving existing workspaces.
+- `nix build .#checks.x86_64-linux.agent-permissions` checks managed agent
+  policies and the Google Cloud SDK.
 
-Dev tools (zellij, git, gh, ripgrep, fd, bat, eza, delta, lazygit, helix, difftastic), cloud tools (gcloud, kubectl), LLM agents (claude-code, antigravity/agy, codex, grok, cursor-agent).
-
-`home/bookcreator.nix` holds the toolchain shared by the BookCreator repos, so they need no devshell of their own: Yarn Classic (it runs under the first `node` on PATH), pnpm, a JRE for the Firebase emulators, a node-gyp toolchain, psql, Docker with an on-demand rootless daemon (`docker-daemon start`), ffmpeg, lefthook and the Playwright 1.63.0 browsers (`PLAYWRIGHT_BROWSERS_PATH`, from the `playwright-web-flake` input, whose tag must match the repos' `@playwright/test`). Node 22 repos: `nix shell nixpkgs#nodejs_22`.
-
-### Config file management
-
-Files from `config/` are symlinked into `~/.config/` via Home Manager's `xdg.configFile`. The Windows Terminal config is copied to the Windows filesystem via NixOS activation scripts (NixOS only).
-
-## Working with this repo
-
-- **Zellij is custom-built** from a fork with pane shader support. Don't update the `dim-unfocused` flake input without checking the fork is in sync. See `bespoke/zellij/dim-unfocused/AGENTS.md`.
-- **Zellij rebuild takes ~20 minutes** (Rust). Avoid changes to the fork unless necessary. The plugin and shader WASM rebuild in seconds.
-- **The `config/zellij/config.kdl`** loads the dim-unfocused plugin. If the plugin WASM path changes, update it there.
-- **Shell scripts in `configuration.nix`** are the most frequently edited part. They rebuild instantly with `nswitch`.
-- **Flake lock updates**: The top-level lock pins transitive inputs from sub-flakes. After updating `bespoke/zellij/dim-unfocused/flake.lock`, also run `nix flake update` at the top level to propagate.
+Home Manager symlinks tool configuration from `config/` into `~/.config/` and
+copies Windows settings during activation. Keep workspace helpers in
+`home/rex.nix`; the minimal and sandbox profiles use plain shells.

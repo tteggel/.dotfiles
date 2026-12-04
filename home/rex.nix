@@ -28,6 +28,24 @@ in {
   programs.rex.config = ../config/rex/init.lua;
   xdg.configFile."rex/summary.py".source = ../config/rex/summary.py;
 
+  home.packages = [
+    (pkgs.writeShellApplication {
+      name = "session-picker";
+      runtimeInputs = [ rex pkgs.fzf pkgs.zoxide pkgs.gh pkgs.git ];
+      text = builtins.readFile ../scripts/session-picker.sh;
+    })
+    (pkgs.writeShellApplication {
+      name = "code-session";
+      runtimeInputs = [ rex ];
+      text = builtins.readFile ../scripts/code-session.sh;
+    })
+    (pkgs.writeShellApplication {
+      name = "command-palette";
+      runtimeInputs = [ rex ];
+      text = builtins.readFile ../scripts/command-palette.sh;
+    })
+  ];
+
   # The Windows preview reads its palette from its local Rex server. Its Lua
   # loader forwards the shared workspace actions to the active WSL host.
   home.activation.rexWindows = lib.hm.dag.entryAfter ["writeBoundary"] ''

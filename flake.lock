@@ -61,22 +61,6 @@
         "type": "github"
       }
     },
-    "dim-unfocused": {
-      "inputs": {
-        "nixpkgs": "nixpkgs",
-        "rust-overlay": "rust-overlay",
-        "zellij-src": "zellij-src"
-      },
-      "locked": {
-        "path": "./bespoke/zellij/dim-unfocused",
-        "type": "path"
-      },
-      "original": {
-        "path": "./bespoke/zellij/dim-unfocused",
-        "type": "path"
-      },
-      "parent": []
-    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -156,7 +140,7 @@
       "inputs": {
         "bun2nix": "bun2nix",
         "flake-parts": "flake-parts",
-        "nixpkgs": "nixpkgs_2",
+        "nixpkgs": "nixpkgs",
         "systems": "systems"
       },
       "locked": {
@@ -211,7 +195,7 @@
     },
     "merman": {
       "inputs": {
-        "nixpkgs": "nixpkgs_3"
+        "nixpkgs": "nixpkgs_2"
       },
       "locked": {
         "lastModified": 1794443995,
@@ -231,7 +215,7 @@
     "nixos-wsl": {
       "inputs": {
         "flake-compat": "flake-compat",
-        "nixpkgs": "nixpkgs_4"
+        "nixpkgs": "nixpkgs_3"
       },
       "locked": {
         "lastModified": 1794368463,
@@ -250,22 +234,6 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1796087880,
-        "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
-        "owner": "nixos",
-        "repo": "nixpkgs",
-        "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nixos",
-        "ref": "nixos-unstable",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
-    "nixpkgs_2": {
-      "locked": {
         "lastModified": 1796090349,
         "narHash": "sha256-5srci57zsJ5GoJXaLjCpxTUI/D8FJTt+uDCcC4gMcC0=",
         "owner": "NixOS",
@@ -280,7 +248,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_3": {
+    "nixpkgs_2": {
       "locked": {
         "lastModified": 1793633738,
         "narHash": "sha256-tItrb9M8eYA6WhFgmT9tpGKueri3+wRuVA952o/2xSU=",
@@ -296,7 +264,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_4": {
+    "nixpkgs_3": {
       "locked": {
         "lastModified": 1794042290,
         "narHash": "sha256-ziZn2PvCJE5JEEpqTdxXwJpPB+L3YqoCpTAMCzyaP3U=",
@@ -312,7 +280,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_5": {
+    "nixpkgs_4": {
       "locked": {
         "lastModified": 1796087880,
         "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
@@ -328,7 +296,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_6": {
+    "nixpkgs_5": {
       "locked": {
         "lastModified": 1772773019,
         "narHash": "sha256-E1bxHxNKfDoQUuvriG71+f+s/NT0qWkImXsYZNFFfCs=",
@@ -347,7 +315,7 @@
     "playwright-web-flake": {
       "inputs": {
         "flake-utils": "flake-utils",
-        "nixpkgs": "nixpkgs_6"
+        "nixpkgs": "nixpkgs_5"
       },
       "locked": {
         "lastModified": 1791394113,
@@ -385,38 +353,16 @@
       "inputs": {
         "addy-agent-skills": "addy-agent-skills",
         "anthropic-skills": "anthropic-skills",
-        "dim-unfocused": "dim-unfocused",
         "home-manager": "home-manager",
         "llm-agents": "llm-agents",
         "mdv": "mdv",
         "mdv-previewer": "mdv-previewer",
         "merman": "merman",
         "nixos-wsl": "nixos-wsl",
-        "nixpkgs": "nixpkgs_5",
+        "nixpkgs": "nixpkgs_4",
         "playwright-web-flake": "playwright-web-flake",
         "rex": "rex",
         "superpowers": "superpowers"
-      }
-    },
-    "rust-overlay": {
-      "inputs": {
-        "nixpkgs": [
-          "dim-unfocused",
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796353221,
-        "narHash": "sha256-tKpgnniZzHs0eu/1P+dvZ2admRcLS/nXtul1D0QUlgg=",
-        "owner": "oxalica",
-        "repo": "rust-overlay",
-        "rev": "1928353e39033deab9c4e158c48ece41258878ce",
-        "type": "github"
-      },
-      "original": {
-        "owner": "oxalica",
-        "repo": "rust-overlay",
-        "type": "github"
       }
     },
     "superpowers": {
@@ -462,23 +408,6 @@
       "original": {
         "owner": "nix-systems",
         "repo": "default",
-        "type": "github"
-      }
-    },
-    "zellij-src": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1794866614,
-        "narHash": "sha256-YLK+8YDTp2CUDJMyQThY6bb9Ar2vKPTtktXpl85LwBI=",
-        "owner": "tteggel",
-        "repo": "zellij",
-        "rev": "c8af883f7a04c18e2dae0875e9e6e8366b62d52a",
-        "type": "github"
-      },
-      "original": {
-        "owner": "tteggel",
-        "ref": "pane-shaders-static-2026-11-16",
-        "repo": "zellij",
         "type": "github"
       }
     }

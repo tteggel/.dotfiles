@@ -1,7 +1,7 @@
 { pkgs, lib }: let
   # GitHub organizations whose repositories are work. Their clones under
-  # ~/src/github.com/<org>/ commit with the work email, open the code-work
-  # Zellij layout and run Claude Code on the work login. Matched without regard
+  # ~/src/github.com/<org>/ commit with the work email, use Cursor in the
+  # coding workspace and run Claude Code on the work login. Matched without regard
   # to case: `gh repo clone` creates KamiHQ/, a hand-typed path may not.
   orgs = [ "bookcreator" "KamiHQ" ];
 

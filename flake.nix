@@ -19,7 +19,6 @@
       url = "https://pkgs.superlogical.com/rex/nix/snapshot.tar.gz";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    dim-unfocused.url = "path:./bespoke/zellij/dim-unfocused";
     mdv = {
       url = "github:WhoSowSee/mdv";
       inputs.nixpkgs.follows = "nixpkgs";

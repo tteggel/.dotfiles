@@ -1,8 +1,8 @@
-{ config, pkgs, lib, ... }: {
+{ config, lib, ... }: {
   programs.helix = {
     enable = true;
     defaultEditor = true;
-    # Match the One Dark palette used by Starship and Zellij.
+    # Match the One Dark palette used by Starship and Rex.
     settings.theme = "onedark";
   };
 
@@ -26,11 +26,7 @@
 
   programs.zsh = {
     enable = true;
-    # New Zellij panes inherit the session's original environment, including
-    # Home Manager's guard against sourcing session variables again.
     envExtra = ''
-      export EDITOR="${config.home.sessionVariables.EDITOR}"
-      export VISUAL="${config.home.sessionVariables.VISUAL}"
       # Node refuses to start if a --require target is missing, so check first.
       if [ -r "$HOME/.config/node/ipv4-listen.js" ]; then
         case " ''${NODE_OPTIONS-} " in

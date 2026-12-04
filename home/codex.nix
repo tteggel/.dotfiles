@@ -42,8 +42,7 @@
     "-c 'model=${builtins.toJSON model}'"
     "-c 'model_reasoning_effort=${builtins.toJSON reasoningEffort}'"
     "-c 'plan_mode_reasoning_effort=${builtins.toJSON reasoningEffort}'"
-    # Leave scrolling and mouse selection to Zellij, whose copy_on_select
-    # copies on release. Codex's fullscreen transcript captures selection and
+    # Leave scrolling and mouse selection to Rex, which copies on release. Codex's fullscreen transcript captures selection and
     # requires an explicit copy instead.
     "-c tui.fullscreen_transcript=false"
     "-c 'tui.alternate_screen=\"never\"'"

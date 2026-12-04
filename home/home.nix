@@ -1,10 +1,6 @@
 { config, pkgs, inputs, lib, ... }: let
   flakeInputs = lib.filterAttrs (_: lib.isType "flake") inputs;
-  bespoke-zellij = inputs.dim-unfocused.packages.x86_64-linux;
-  zellij-main = bespoke-zellij.zellij;
-  dim-unfocused-wasm = bespoke-zellij.dim-unfocused;
   llm-agents = inputs.llm-agents.packages.x86_64-linux;
-  rex = inputs.rex.packages.${pkgs.stdenv.hostPlatform.system}.default;
   mdv = inputs.mdv.packages.${pkgs.stdenv.hostPlatform.system}.default;
   merman = inputs.merman.packages.${pkgs.stdenv.hostPlatform.system}.default;
   mcp = import ./mcp.nix { inherit pkgs lib; };
@@ -153,8 +149,7 @@ in {
       [ -w "$user_dir" ] || continue
       wt_dir="$user_dir/AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState"
       mkdir -p "$wt_dir" || continue
-      ${pkgs.gnused}/bin/sed 's/\x1b/\\u001b/g' ${../config/windows-terminal.json} \
-        > "$wt_dir/settings.json"
+      install -m 0644 ${../config/windows-terminal.json} "$wt_dir/settings.json"
     done
   '';
 
@@ -293,7 +288,6 @@ in {
       text = builtins.readFile ../scripts/wsl-spawn.sh;
     })
   ] ++ lib.optionals (!isMinimal) [
-    zellij-main
     claude
     agy
     codex
@@ -303,36 +297,9 @@ in {
     # /mnt/shared_memory mount without which its window renders blank.
     obsidian
     (writeShellApplication {
-      name = "session-picker";
-      runtimeInputs = [ rex zellij-main fzf zoxide gh git work.workDir ];
-      text = builtins.readFile ../scripts/session-picker.sh;
-    })
-    (writeShellApplication {
       name = "claude-statusline";
       runtimeInputs = [ jq git ];
       text = builtins.readFile ../scripts/claude-statusline.sh;
-    })
-    (writeShellApplication {
-      name = "code-session";
-      runtimeInputs = [ zellij-main work.workDir ];
-      text = builtins.readFile ../scripts/code-session.sh;
-    })
-    (writeShellApplication {
-      name = "command-palette";
-      runtimeInputs = [ fzf zellij-main fd zoxide coreutils util-linux ];
-      text = builtins.readFile ../scripts/command-palette.sh;
-    })
-    (writeShellApplication {
-      name = "keybinds-help";
-      text = builtins.readFile ../scripts/keybinds-help.sh;
-    })
-    (writeShellApplication {
-      name = "gcloud-iap-zellij-web";
-      runtimeInputs = [
-        googleCloudSdkWithGke
-        fzf zellij-main
-      ];
-      text = builtins.readFile ../scripts/gcloud-iap-zellij-web.sh;
     })
   ] ++ lib.optionals (!isMinimal) docTools.fonts;
 
@@ -342,11 +309,6 @@ in {
   xdg.configFile."hygiene-expected-dotfiles".text = builtins.concatStringsSep "\n" expectedDotfiles + "\n";
   xdg.configFile."starship.toml".source = ../config/starship.toml;
   xdg.configFile."lazygit/config.yml".source = ../config/lazygit/config.yml;
-  xdg.configFile."zellij/config.kdl".source = ../config/zellij/config.kdl;
-  xdg.configFile."zellij/layouts/code.kdl".source = ../config/zellij/layouts/code.kdl;
-  xdg.configFile."zellij/layouts/code-work.kdl".source = ../config/zellij/layouts/code-work.kdl;
-  xdg.configFile."zellij/layouts/minimal.kdl".source = ../config/zellij/layouts/minimal.kdl;
-  xdg.configFile."zellij/plugins/dim-unfocused.wasm".source = "${dim-unfocused-wasm}/share/zellij/plugins/dim-unfocused.wasm";
 
   programs.yazi = {
     enable = true;
@@ -423,7 +385,6 @@ in {
       setopt SHARE_HISTORY
 
       export STARSHIP_CONFIG=~/.config/starship.toml
-      export ZELLIJ_CONFIG_DIR=~/.config/zellij
       export COLORTERM=truecolor
       # Grok's default reasoning effort. A GROK_CONFIG overlay rather than a
       # config file: Grok deletes ~/.grok/managed_config.toml whenever it
@@ -447,10 +408,6 @@ in {
       init-gh
       eval "$(starship init zsh)"
 
-      # Rex owns its native panes; leave its shells outside Zellij.
-      if [ -z "$ZELLIJ" ] && [ -z "$REX_BLOCK" ]; then
-        session-picker; exit
-      fi
       eval "$(fzf --zsh)"
       eval "$(zoxide init zsh)"
 
@@ -472,7 +429,7 @@ in {
         rm -f -- "$tmp"
       }
 
-      # Set pane title to repo:branch or cwd (picked up by Zellij)
+      # Set terminal title to repo:branch or cwd.
       _set_pane_title() {
         local title
         local repo
@@ -529,7 +486,7 @@ in {
   # ssh-agent as a systemd user unit, socket at $XDG_RUNTIME_DIR/ssh-agent.
   # The module exports SSH_AUTH_SOCK from the generated .profile/.zprofile/
   # .zshenv (skipped when SSH_CONNECTION shows a forwarded agent), so every
-  # shell and zellij pane shares the one agent; lingering keeps it up across
+  # shell shares the one agent; lingering keeps it up across
   # logins.
   services.ssh-agent.enable = true;
 

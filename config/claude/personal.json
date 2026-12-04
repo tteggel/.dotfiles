@@ -12,7 +12,7 @@
       "**Sensitive remote targets**: any namespace, host, or container whose name carries `prod` or `production` as a whole word or name segment",
       "**Protected deployment namespaces / environments**: None configured — fall back to the Sensitive remote targets heuristic",
       "**Protected IaC scopes**: IAM, RBAC, networking, quota, and node-pool resources; anything whose name or tag carries `prod` or `production` as a whole word or name segment",
-      "**Org-specific CLIs**: None configured — repo-local tools observed in this project: zellij, fd, nix, out (routine, low-frequency)",
+      "**Org-specific CLIs**: None configured — repo-local tools observed in this project: rex, fd, nix, out (routine, low-frequency)",
       "**Routine operations**: commands and file operations under the /home/thom/src/github.com/tteggel/.dotfiles/ prefix are routine for this user"
     ]
   }

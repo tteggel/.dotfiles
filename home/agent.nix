@@ -1,8 +1,5 @@
 { config, pkgs, inputs, lib, ... }: let
   flakeInputs = lib.filterAttrs (_: lib.isType "flake") inputs;
-  bespoke-zellij = inputs.dim-unfocused.packages.x86_64-linux;
-  zellij-main = bespoke-zellij.zellij;
-  dim-unfocused-wasm = bespoke-zellij.dim-unfocused;
   llm-agents = inputs.llm-agents.packages.x86_64-linux;
   mcp = import ./mcp.nix { inherit pkgs lib; };
   agentDirenv = import ./agent-direnv.nix { inherit pkgs; };
@@ -74,7 +71,6 @@ in {
   home.packages = with pkgs; [
     wget gh jq eza bat fd ripgrep fzf zoxide delta difftastic micro starship
     lazygit yazi nodejs
-    zellij-main
     claude
     agy
     codex
@@ -96,39 +92,15 @@ in {
       text = builtins.readFile ../scripts/init-yolo.sh;
     })
     (writeShellApplication {
-      name = "session-picker";
-      runtimeInputs = [ zellij-main fzf zoxide gh git work.workDir ];
-      text = builtins.readFile ../scripts/session-picker.sh;
-    })
-    (writeShellApplication {
       name = "claude-statusline";
       runtimeInputs = [ jq git ];
       text = builtins.readFile ../scripts/claude-statusline.sh;
-    })
-    (writeShellApplication {
-      name = "code-session";
-      runtimeInputs = [ zellij-main work.workDir ];
-      text = builtins.readFile ../scripts/code-session.sh;
-    })
-    (writeShellApplication {
-      name = "command-palette";
-      runtimeInputs = [ fzf zellij-main fd zoxide coreutils util-linux ];
-      text = builtins.readFile ../scripts/command-palette.sh;
-    })
-    (writeShellApplication {
-      name = "keybinds-help";
-      text = builtins.readFile ../scripts/keybinds-help.sh;
     })
   ];
 
   xdg.configFile."hygiene-expected-dotfiles".text = builtins.concatStringsSep "\n" expectedDotfiles + "\n";
   xdg.configFile."starship.toml".source = ../config/starship.toml;
   xdg.configFile."lazygit/config.yml".source = ../config/lazygit/config.yml;
-  xdg.configFile."zellij/config.kdl".source = ../config/zellij/config.kdl;
-  xdg.configFile."zellij/layouts/code.kdl".source = ../config/zellij/layouts/code.kdl;
-  xdg.configFile."zellij/layouts/code-work.kdl".source = ../config/zellij/layouts/code-work.kdl;
-  xdg.configFile."zellij/layouts/minimal.kdl".source = ../config/zellij/layouts/minimal.kdl;
-  xdg.configFile."zellij/plugins/dim-unfocused.wasm".source = "${dim-unfocused-wasm}/share/zellij/plugins/dim-unfocused.wasm";
 
   home.file = mcp.agyExtensionFiles // claude-cfg.files // cursor-cfg.files // {
     ".codex/rules/gcloud-pam.rules".text = agentPermissions.codexRules;
@@ -180,7 +152,6 @@ in {
       setopt SHARE_HISTORY
 
       export STARSHIP_CONFIG=~/.config/starship.toml
-      export ZELLIJ_CONFIG_DIR=~/.config/zellij
       export COLORTERM=truecolor
       # Grok's default reasoning effort. A GROK_CONFIG overlay rather than a
       # config file: Grok deletes ~/.grok/managed_config.toml whenever it
@@ -213,10 +184,6 @@ in {
 
       eval "$(starship init zsh)"
 
-      # Auto-attach to zellij session (or start one) unless already inside zellij
-      if [ -z "$ZELLIJ" ]; then
-        session-picker; exit
-      fi
       eval "$(fzf --zsh)"
       eval "$(zoxide init zsh)"
 

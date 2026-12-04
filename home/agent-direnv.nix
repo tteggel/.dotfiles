@@ -1,7 +1,7 @@
 { pkgs }: rec {
   # Loads the direnv environment for the working directory into the current
   # shell, so agents get each project's devshell without having to work out
-  # `nix develop`. They start from zellij rather than an interactive shell, so
+  # `nix develop`. Direct workspace launches bypass the interactive prompt, so
   # direnv's prompt hook never runs for them. Claude sources this before every
   # Bash command (CLAUDE_ENV_FILE); the bash Codex runs each command in sources
   # it at startup (BASH_ENV, put back by `bash` below). direnv re-evaluates
