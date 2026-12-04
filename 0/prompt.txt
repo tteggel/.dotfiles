@@ -1,0 +1,89 @@
+install the rex server from nix profile add https://pkgs.superlogical.com/rex/nix/snapshot.tar.gz - I have windows client and I want to experiment with it.
+
+---
+
+https://www.superlogical.com/rex/docs/installation
+
+---
+
+I'd like to have a similar-ish setup to my zellij, but matively in rex on windows. possible?
+
+---
+
+hm. i'm still getting zellij on my windows client connects, and there's no "Coding workspace in a project..." in my rex palette.
+
+---
+
+<send_user_message_question_reply>
+[{"answer":"Connected; action is missing","question":"Please reconnect the Windows Rex client to `http://127.0.0.1:7297` and leave it connected while I inspect it. Does “Coding workspace” appear in its palette?","questionItemId":"[\"request_user_input_async\",\"call_ae33d9a35c3d4115ba9e84ce74671e23\",0]"}]
+</send_user_message_question_reply>
+
+---
+
+<send_user_message_question_reply>
+[{"answer":"Enabled","question":"Can you temporarily enable “Client: Remote Control” in Rex Settings so I can inspect and test the Windows palette? Rex’s diagnostic API explicitly requires it.","questionItemId":"[\"request_user_input_async\",\"call_4aff9ecbe651466192372f889de2439e\",0]"}]
+</send_user_message_question_reply>
+
+---
+
+is there a way to have the tabbed/stacked layout for the right-hand column? the 3-way split doesn't work for me for these tools
+
+---
+
+how about growing/shrinking the heights?
+
+---
+
+i've re-enabled remotre control for you
+
+---
+
+my ctrl+shift-hjkl to move focus doesn't work at all, or in the accordion stack
+
+---
+
+i closed the terminal accidentally. still needs to handle it
+
+---
+
+double check all my existing zellij bindings have working eq
+
+---
+
+double check all my existing zellij bindings have working equivalents in rex
+
+---
+
+the focus keys do now work
+
+---
+
+the focus keys do _not_ work
+
+---
+
+<send_user_message_question_reply>
+[{"answer":"They work now","question":"Please try Ctrl+Shift+H/J/K/L in Rex now. Do all four fail, or only particular directions? If you use right Ctrl or right Shift, please mention that too.","questionItemId":"[\"request_user_input_async\",\"call_77eb476959634a3ba0199333e0147dca\",0]"}]
+</send_user_message_question_reply>
+
+---
+
+the pane nav keys have stopped working again
+
+---
+
+working. grow/shrink has different behaviour. the overriding requirement for grow/shrink and move panes is that each action should be reversible. if I grow a pane N steps, then shrink a pane N steps, the view should be the same. same principal for pane moves. before you fix - answer this: am I fighting Rex here? Is there a more Rex-native way to manage splits/tabs/accordions?
+
+---
+
+i think you might be ocnfusing windows windows with rex windows. having only one windows window is a hard requirement - I don't want to windows context switch. but rex windows can contain a layout of blocks (terminals). what are the capabilities of those layouts?
+
+---
+
+i like the accordion - it keeps the nav hjkl without needing tab-switching semantics, and grow/shrink to move to a split is intuitive. i think we could improve the current implementation by having the blocks print a single summary line instead of showing content when they are collapsed, either with a wrapper, or a rex-native config(?). let's keep going with refining the current layout approach given my recently stated requirements (more will probably emerge as I play around).
+
+---
+
+<send_user_message_question_reply>
+[{"answer":"Tool, directory, and Git status","question":"For collapsed tools, I’m planning a single line showing the tool, current directory, and Git branch/change count where relevant. Is that useful, or is there other information you want in the summary?","questionItemId":"[\"request_user_input_async\",\"call_bd53272deed34e2a8806f5c70da8edd8\",0]"}]
+</send_user_message_question_reply>

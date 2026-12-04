@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.13.4",
+  "checkpoint_id": "01M90PK6SF795YWF6NZ1DJJCRS",
+  "strategy": "manual-commit",
+  "branch": "master",
+  "checkpoints_count": 11,
+  "files_touched": [
+    "config/claude/settings.json",
+    "flake.lock",
+    "flake.nix",
+    "home/claude.nix",
+    "home/cursor.nix",
+    "home/doc-tools.nix",
+    "home/home.nix",
+    "home/skills.nix"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1038465,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 46961408,
+    "output_tokens": 257961,
+    "api_call_count": 333
+  },
+  "redaction": {
+    "replacements": 573,
+    "layers": {
+      "betterleaks": 13,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 8,
+      "credentialed_uri": 0,
+      "entropy": 585,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
