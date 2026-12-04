@@ -370,6 +370,23 @@
         "type": "github"
       }
     },
+    "rex": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796382930,
+        "narHash": "sha256-qgzG2+e89bcHZx3IX/U00RVgEmaZ5ivkEhhQlB5VJho=",
+        "type": "tarball",
+        "url": "https://pkgs.superlogical.com/rex/nix/snapshot/1.0.2-snapshot.2950.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://pkgs.superlogical.com/rex/nix/snapshot.tar.gz"
+      }
+    },
     "root": {
       "inputs": {
         "addy-agent-skills": "addy-agent-skills",
@@ -383,6 +400,7 @@
         "nixos-wsl": "nixos-wsl",
         "nixpkgs": "nixpkgs_5",
         "playwright-web-flake": "playwright-web-flake",
+        "rex": "rex",
         "superpowers": "superpowers"
       }
     },

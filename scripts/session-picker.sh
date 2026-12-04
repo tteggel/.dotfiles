@@ -1,3 +1,7 @@
+if [ -n "${REX_BLOCK:-}" ] && [ "${1:-}" != "--rex-picker" ] && [ "${1:-}" != "--record" ]; then
+  exec rex 'do' --block "$REX_BLOCK" code_project
+fi
+
 SRC_ROOT="$HOME/src/github.com"
 ZW_HOSTS_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/zellij-web/hosts"
 
@@ -30,6 +34,11 @@ record_recent() {
   fi
 }
 
+if [ "${1:-}" = "--record" ]; then
+  record_recent "${2:-}"
+  exit 0
+fi
+
 # Map a session name back to a project dir: prefer the MRU list (exact basename
 # match, most-recent first), fall back to zoxide. Empty output if unknown.
 resolve_dir() {
@@ -48,6 +57,12 @@ resolve_dir() {
 
 start_session() {
   local dir="$1"
+  # Set only by the --rex-picker menu below.
+  if [ -n "${picker_session:-}" ]; then
+    rex "${picker_client_args[@]}" 'do' --session "$picker_session" --block "$REX_BLOCK" \
+      code_project_open cwd="$dir" client_id="$picker_client"
+    return
+  fi
   local name layout
   name=$(basename "$dir")
   # Work repos (work-dir, home/work.nix) get the work layout, as in
@@ -92,7 +107,7 @@ $(gh repo list "$org" --limit 50 --json nameWithOwner,updatedAt --jq 'sort_by(.u
     return 1
   fi
 
-  repo=$(echo "$all_repos" | fzf --prompt="GitHub repo> " --height=~50% --reverse) || return 1
+  repo=$(echo "$all_repos" | fzf --prompt="GitHub repo> " --height="${PICKER_HEIGHT:-~50%}" --reverse) || return 0
 
   owner=$(dirname "$repo")
   name=$(basename "$repo")
@@ -123,6 +138,58 @@ clone_remote() {
     start_session "$target"
   fi
 }
+
+NEW_LABEL="[+] New session         (Ctrl+N)"
+NEWREMOTE_LABEL="[+] New remote session  (Ctrl+W)"
+GH_LABEL="[+] Clone GitHub repo   (Ctrl+G)"
+CLONE_LABEL="[+] Clone remote        (Ctrl+U)"
+SSH_LABEL="[+] Connect to remote   (Ctrl+S)"
+IAP_LABEL="[+] GCP IAP shell"
+SEED_LABEL="[+] Create from seed    (Ctrl+Y)"
+
+# The same MRU and clone workflows run in a native Rex floating terminal.
+# Never fall through to the Zellij session discovery or empty-state fallback.
+if [ "${1:-}" = "--rex-picker" ]; then
+  picker_session="${2:?Rex picker needs its session ID}"
+  picker_client="${3:-}"
+  picker_client_args=()
+  if [ -n "$picker_client" ]; then picker_client_args=(--client "$picker_client"); fi
+  PICKER_HEIGHT=100%
+  entries=""
+  declare -A shown=()
+  if [ -f "$RECENT_FILE" ]; then
+    while IFS= read -r dir; do
+      [ -d "$dir" ] || continue
+      [ -z "${shown[$dir]:-}" ] || continue
+      shown["$dir"]=1
+      label="${dir#"$SRC_ROOT/"}"
+      if [ "$label" = "$dir" ] && [[ "$dir" == "$HOME/"* ]]; then label="~${dir#"$HOME"}"; fi
+      entries+="recent:$dir"$'\t'"$label"$'\n'
+    done < "$RECENT_FILE"
+  fi
+  entries+="cmd:new"$'\t'"[+] Find local project  (Ctrl+N)"$'\n'
+  entries+="cmd:clonegh"$'\t'"$GH_LABEL"$'\n'
+  entries+="cmd:cloneremote"$'\t'"$CLONE_LABEL"$'\n'
+  entries+="cmd:current"$'\t'"[+] Open current directory ($PWD)"$'\n'
+  entries+="cmd:sessions"$'\t'"[↔] Rex sessions        (Ctrl+R)"$'\n'
+  pick=$(printf '%s' "$entries" | fzf --prompt="Rex project> " --height=100% --reverse \
+    --header="Recent projects · Enter open · Esc close" \
+    --delimiter=$'\t' --with-nth=2 \
+    --bind "ctrl-n:become(echo cmd:new)" \
+    --bind "ctrl-g:become(echo cmd:clonegh)" \
+    --bind "ctrl-u:become(echo cmd:cloneremote)" \
+    --bind "ctrl-r:become(echo cmd:sessions)") || exit 0
+  id="${pick%%$'\t'*}"
+  case "$id" in
+    recent:*)       start_session "${id#recent:}" ;;
+    cmd:new)        new_session ;;
+    cmd:clonegh)    clone_gh_repo ;;
+    cmd:cloneremote) clone_remote ;;
+    cmd:current)    start_session "$PWD" ;;
+    cmd:sessions)   rex "${picker_client_args[@]}" 'do' --session "$picker_session" --block "$REX_BLOCK" session.switch ;;
+  esac
+  exit 0
+fi
 
 connect_remote() {
   local hosts host out
@@ -265,14 +332,6 @@ if command -v wsl.exe >/dev/null 2>&1; then
     wsl_lines+="wsl:$d"$'\t'"wsl/$d"$'\n'
   done < <(WSL_UTF8=1 wsl.exe -l -q 2>/dev/null)
 fi
-
-NEW_LABEL="[+] New session         (Ctrl+N)"
-NEWREMOTE_LABEL="[+] New remote session  (Ctrl+W)"
-GH_LABEL="[+] Clone GitHub repo   (Ctrl+G)"
-CLONE_LABEL="[+] Clone remote        (Ctrl+U)"
-SSH_LABEL="[+] Connect to remote   (Ctrl+S)"
-IAP_LABEL="[+] GCP IAP shell"
-SEED_LABEL="[+] Create from seed    (Ctrl+Y)"
 
 cmd_lines=""
 cmd_lines+="cmd:new"$'\t'"$NEW_LABEL"$'\n'

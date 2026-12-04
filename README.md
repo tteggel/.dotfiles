@@ -62,8 +62,8 @@ sudo nixos-rebuild switch --flake ~/src/github.com/tteggel/.dotfiles#thixos
 ```
 (Inside yoloixos this is intentionally impossible.)
 
-The palette's **Update system** command refreshes both flake lockfiles and
-`home/entire-plugins.json`, rebuilds, then commits and pushes those pins. It
+The palette's **Update system** command refreshes both flake lockfiles (including
+the Rex snapshot input) and `home/entire-plugins.json`, rebuilds, then commits and pushes those pins. It
 follows the configured branches and tags; it does not choose newer release tags
 or rebase the Zellij shader fork onto upstream.
 
@@ -99,6 +99,118 @@ restrictions to block them.
 
 Apply with the NixOS rebuild command above, then restart agent sessions. Check the
 policy and SDK offline with `nix build .#checks.x86_64-linux.agent-permissions`.
+
+## Rex on Windows with WSL tools
+
+`home/rex.nix` installs the flake-pinned Linux Rex binary and its official
+`rex.service` user unit. It starts at login, listens on the usual personal Unix
+socket and `http://127.0.0.1:7297`, and restarts after a crash. Lingering keeps it
+running between logins (already enabled for `thom` on thixos). Inspect it with:
+
+```shell
+systemctl --user status rex.service
+journalctl --user -u rex.service
+```
+
+Add `http://127.0.0.1:7297` as a remote host in the Windows Rex app. Consomme
+shares IPv4 localhost with Windows. The listener has no authentication; keep it
+on `127.0.0.1`.
+
+### Updating and restarting
+
+**Update system** updates the Rex flake pin with the other inputs; **Rebuild
+system** applies the current pins. Both are in the native Rex palette and open a
+WSL terminal tab in the same Windows application window, with sudo input and
+build output. Press Enter after completion to close that tab.
+
+Every switch, including a direct `nixos-rebuild switch` or `home-manager switch`,
+installs both configs, reloads the running WSL Rex server, and invokes **Reload
+Config** on each connected Windows Rex app. Closed Rex instances stay closed;
+reload failures print warnings without failing the switch.
+
+A switch never restarts Rex itself. After a successful Rebuild, or an Update once
+its commit and push have finished, `scripts/restart-rex.sh` restarts Rex only if
+the running server is not the installed one: a different version (compare
+`rex version` with `rex server status`), or a server running outside
+`rex.service`. The latter is the one-time handover from the old manually started
+server, which switches leave alone while removing the experimental
+`nix profile add` installation. The restart runs as a detached systemd job three
+seconds later, because it ends every Rex terminal, including the one that asked
+for it. Layouts and supported programs may be restored, but arbitrary processes
+do not survive. See
+[Rex's upgrade guide](https://www.superlogical.com/rex/docs/linux/upgrading).
+
+### Configuration
+
+Apply this configuration through `nixos-rebuild switch` so later system switches
+keep the Rex shell guard and launchers. Home Manager installs
+`config/rex/init.lua` on the WSL server. The Windows preview currently reads its
+palette and shortcuts from its local Windows server, even when viewing a WSL
+session, so Home Manager also installs a Windows loader at `%AppData%\rex\init.lua`
+that registers the same shortcuts and forwards the custom actions to WSL.
+`rex config check` validates the WSL config. For edits outside a rebuild, use
+`rex config reload` in WSL and **Reload Config** in the Windows palette.
+
+Existing Zellij terminals remain attached; open a new Rex tab to use native
+panes. Rex shells skip Zellij's auto-attach. `code-session`, `session-picker`,
+and `command-palette` use native Rex actions when called inside Rex. The
+remote-Zellij and WSL seed workflows remain available in Zellij.
+
+This Windows preview was verified with **Client: Remote Control** enabled.
+Disabling it caused the forwarded workspace shortcuts to stop responding in
+testing; re-enabling it and running **Reload Config** restored them. Keep it
+enabled for this experimental setup.
+
+Pane navigation, resizing, moving, tool expansion, closing, and the project
+picker use Rex's key-forwarding path to run workspace actions on the session's
+server. This bypasses a Windows preview failure where custom action shortcuts
+stop dispatching even though the same actions still work in the palette.
+
+### Workspace
+
+**Ctrl+Shift+/** lists every binding. It is generated from the `bindings` table
+in `config/rex/init.lua`, the one place to change a key. Workspace keys match
+Zellij's shared Ctrl+Shift bindings; ordinary Ctrl+D/G/K/N/P/F/[ / ] remain
+available to terminal applications. Locked mode (Ctrl+Shift+G) passes workspace
+and Windows Rex shortcuts to the terminal, and Escape does not unlock it. Copy
+and paste retain Rex's native Windows behavior outside lock.
+
+- The **coding workspace** (Ctrl+Alt+Shift+T, or `code-session`) opens in the
+  focused terminal's directory: Claude above Codex on the left, and Git, Yazi
+  and a terminal on the right. Work directories use Cursor instead of Codex,
+  with the same model and login policy as Zellij. Git starts expanded; the
+  other tools collapse to one-line summary strips showing the tool, directory,
+  Git branch and change count, and foreground program. A strip redraws when its
+  tool's directory or program changes and re-reads Git status every few seconds
+  while visible; hidden strips do no work. The original terminals keep running
+  off-layout.
+- Focusing or expanding a collapsed tool takes space from the largest tool,
+  keeping tools that have been grown into splits. Growing a strip turns it into
+  a normal split, and shrinking it back restores its summary. Opposite resize
+  and swap steps retrace exact previous layouts, even across reloads and
+  reconnects; any other layout change starts a new sequence. Closing a summary
+  also closes its hidden terminal; closing a Rex tab closes its hidden tools.
+- The **project picker** (Ctrl+Shift+O, or `session-picker`) lists recent
+  projects first, from the same history as Zellij. It returns to an existing
+  coding tab or opens the project in a new one, titled `org/repo` from the Git
+  origin. It also clones GitHub repos into `~/src/github.com/org/repo`.
+- Run **Apply Zellij-style appearance** once from the native palette for compact
+  panes, hidden title/header bars and pane controls, inactive-pane dimming, copy
+  on selection, and ZedMono NF. Appearance settings belong to the Windows
+  client; use the palette's **Pane Headers** and **Show Window Controls**
+  settings to show them again.
+
+New coding tabs start agents fresh; returning to an existing project keeps its
+programs running. Rex's own restore behavior applies after a server restart.
+
+### Tests
+
+`nix build .#checks.x86_64-linux.rex-scripts` runs the update/restart and
+project-picker suites (`tests/rex-maintenance.py`, `tests/rex-picker.py`) in the
+build sandbox, with isolated host commands and local Git repositories.
+`python3 tests/rex-workspace.py` checks layouts, summaries, navigation, help, and
+closing against the running WSL Rex server. It uses disposable sessions and
+preserves the existing workspace.
 
 ## WSL networking and authentication
 

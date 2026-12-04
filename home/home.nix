@@ -4,6 +4,7 @@
   zellij-main = bespoke-zellij.zellij;
   dim-unfocused-wasm = bespoke-zellij.dim-unfocused;
   llm-agents = inputs.llm-agents.packages.x86_64-linux;
+  rex = inputs.rex.packages.${pkgs.stdenv.hostPlatform.system}.default;
   mdv = inputs.mdv.packages.${pkgs.stdenv.hostPlatform.system}.default;
   merman = inputs.merman.packages.${pkgs.stdenv.hostPlatform.system}.default;
   mcp = import ./mcp.nix { inherit pkgs lib; };
@@ -126,7 +127,8 @@
   ];
   isMinimal = builtins.getEnv "MINIMAL_ENV" != "";
 in {
-  imports = [ ./shell.nix ./skills.nix ] ++ lib.optionals (!isMinimal) [ ./bookcreator.nix ];
+  imports = [ ./shell.nix ./skills.nix ]
+    ++ lib.optionals (!isMinimal) [ ./bookcreator.nix ./rex.nix ];
 
   home.stateVersion = "26.05";
 
@@ -300,7 +302,7 @@ in {
     obsidian
     (writeShellApplication {
       name = "session-picker";
-      runtimeInputs = [ zellij-main fzf zoxide gh git work.workDir ];
+      runtimeInputs = [ rex zellij-main fzf zoxide gh git work.workDir ];
       text = builtins.readFile ../scripts/session-picker.sh;
     })
     (writeShellApplication {
@@ -443,8 +445,8 @@ in {
       init-gh
       eval "$(starship init zsh)"
 
-      # Auto-attach to zellij session (or start one) unless already inside zellij
-      if [ -z "$ZELLIJ" ]; then
+      # Rex owns its native panes; leave its shells outside Zellij.
+      if [ -z "$ZELLIJ" ] && [ -z "$REX_BLOCK" ]; then
         session-picker; exit
       fi
       eval "$(fzf --zsh)"

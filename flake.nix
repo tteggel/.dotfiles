@@ -14,6 +14,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     llm-agents.url = "github:numtide/llm-agents.nix";
+    # Prebuilt binary; nixpkgs only patches it, so share ours.
+    rex = {
+      url = "https://pkgs.superlogical.com/rex/nix/snapshot.tar.gz";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     dim-unfocused.url = "path:./bespoke/zellij/dim-unfocused";
     mdv = {
       url = "github:WhoSowSee/mdv";
@@ -63,6 +68,9 @@
       pkgs = import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; };
       codex = inputs.llm-agents.packages.x86_64-linux.codex;
       managedFiles = self.nixosConfigurations.thixos.config.environment.etc;
+    };
+    checks.x86_64-linux.rex-scripts = import ./tests/rex-scripts.nix {
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
     };
 
     nixosConfigurations = {

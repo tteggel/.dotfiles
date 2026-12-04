@@ -70,17 +70,15 @@ done
 printf '%s\n' "$pins" >"$DOTFILES/$PLUGINS"
 
 echo "==> Switching"
-if command -v nixos-rebuild >/dev/null 2>&1; then
-  sudo nixos-rebuild switch --flake "$DOTFILES#thixos"
-else
-  home-manager switch --impure --flake "$DOTFILES#thom@nix"
-fi
+bash "$DOTFILES/scripts/rebuild-system.sh" --defer-rex-restart
 
 git -C "$DOTFILES" add -- "${LOCKS[@]}"
 if git -C "$DOTFILES" diff --cached --quiet -- "${LOCKS[@]}"; then
   echo "==> Inputs already current, nothing to commit"
-  exit 0
+else
+  git -C "$DOTFILES" commit -m 'Update flake inputs'
+  git -C "$DOTFILES" push
 fi
 
-git -C "$DOTFILES" commit -m 'Update flake inputs'
-git -C "$DOTFILES" push
+# A restart ends this terminal, so it waits until the push has finished.
+bash "$DOTFILES/scripts/restart-rex.sh"

@@ -1,3 +1,7 @@
+if [ -n "${REX_BLOCK:-}" ]; then
+  exec rex 'do' client.palette.toggle
+fi
+
 # Prevent duplicate menus within a session without blocking other sessions.
 # Hash session names so they cannot introduce path separators in the lock path.
 session_key=$(printf '%s' "${ZELLIJ_SESSION_NAME:-standalone}" | sha256sum)
@@ -70,7 +74,7 @@ commands=(
   "run:kubectl get pods	[K8s] List pods"
   "exec:zsh -c 'kubectl get pods --no-headers -o custom-columns=:metadata.name | fzf | xargs -r kubectl logs -f'	[K8s] Tail pod logs"
   "run:hygiene-inspection	[Sys] Hygiene inspection"
-  "system:Rebuild system:if command -v nixos-rebuild >/dev/null 2>&1; then sudo nixos-rebuild switch --flake ~/src/github.com/tteggel/.dotfiles#thixos; else home-manager switch --impure --flake ~/src/github.com/tteggel/.dotfiles#thom@nix; fi	[Sys] Rebuild system"
+  "system:Rebuild system:bash ~/src/github.com/tteggel/.dotfiles/scripts/rebuild-system.sh	[Sys] Rebuild system"
   "system:Update system:~/src/github.com/tteggel/.dotfiles/scripts/update-system.sh	[Sys] Update system"
 )
 

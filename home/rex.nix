@@ -1,0 +1,63 @@
+# Rex: the flake's Home Manager module runs the personal server; this adds the
+# workspace config, the Windows loader, config reloads on every switch, and
+# the handover from the experimental `nix profile` install. README: "Rex on
+# Windows with WSL tools".
+{ config, pkgs, lib, inputs, ... }: let
+  rex = config.services.rex.package;
+  reloadRex = pkgs.writeShellApplication {
+    name = "reload-rex";
+    runtimeInputs = [ rex pkgs.jq ];
+    text = builtins.readFile ../scripts/reload-rex.sh;
+  };
+in {
+  imports = [ inputs.rex.homeManagerModules.default ];
+
+  services.rex = {
+    enable = true;
+    extraListen = [ "http://127.0.0.1:7297" ];
+    allowAnonymous = true;
+    environment.PATH = "${config.home.profileDirectory}/bin:/run/wrappers/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin";
+  };
+  # The official module keeps a running service alive during switches. Also
+  # leave a manually started server alone: scripts/restart-rex.sh hands it
+  # over after Rebuild or Update, once nothing else needs that terminal.
+  systemd.user.services.rex.Service.ExecCondition = pkgs.writeShellScript "rex-no-existing-server" ''
+    ! ${lib.getExe rex} --autostart=false server status >/dev/null 2>&1
+  '';
+
+  programs.rex.config = ../config/rex/init.lua;
+  xdg.configFile."rex/summary.py".source = ../config/rex/summary.py;
+
+  # The Windows preview reads its palette from its local Rex server. Its Lua
+  # loader forwards the shared workspace actions to the active WSL host.
+  home.activation.rexWindows = lib.hm.dag.entryAfter ["writeBoundary"] ''
+    for user_dir in /mnt/c/Users/*; do
+      [ -d "$user_dir/AppData/Local/Superlogical/Rex" ] || continue
+      [ -w "$user_dir/AppData/Roaming" ] || continue
+      install -D -m 0644 ${pkgs.replaceVars ../config/rex/windows.lua {
+        workspace = builtins.readFile ../config/rex/init.lua;
+      }} "$user_dir/AppData/Roaming/rex/init.lua"
+    done
+  '';
+
+  # Remove the experimental profile install only after Home Manager has put
+  # the flake-pinned replacement on PATH. The running personal server survives.
+  home.activation.rexProfileMigration = lib.hm.dag.entryAfter ["installPackages"] ''
+    rex_profiles=$(${pkgs.nix}/bin/nix profile list --json | ${pkgs.jq}/bin/jq -r '
+      .elements | to_entries[]
+      | select((.value.originalUrl // "") | startswith("https://pkgs.superlogical.com/rex/nix/"))
+      | .key')
+    if [[ -n "$rex_profiles" ]]; then
+      while IFS= read -r rex_profile; do
+        run ${pkgs.nix}/bin/nix profile remove "$rex_profile"
+      done <<<"$rex_profiles"
+    fi
+  '';
+
+  # Applies to direct switches as well as the shared rebuild/update workflow.
+  # Install both configs and finish profile migration before notifying Rex.
+  home.activation.rexReload = lib.hm.dag.entryAfter
+    [ "linkGeneration" "installPackages" "rexWindows" "rexProfileMigration" ] ''
+      run ${lib.getExe reloadRex}
+    '';
+}
