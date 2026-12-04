@@ -1,0 +1,31 @@
+next on the rex port: I need an experience close to the session start picker that I have in zellij. I almost always use the recent sessions or the clone from GH option. the current manual typing of a path is awkward
+
+---
+
+i'd like the title of the rex tab to be the org/repo too as part of this work.
+
+---
+
+right now it's just "code"
+
+---
+
+i'd like a rebuild to run those things
+
+---
+
+same with an update right, should be sharing the rebuild code
+
+---
+
+new session picker just flat out doesn't work. check your work please
+
+---
+
+it does this[Image #1]
+
+---
+
+<send_user_message_question_reply>
+[{"answer":"Pressing Ctrl+Shift+O","question":"What opens the screen in your screenshot?","questionItemId":"[\"request_user_input_async\",\"call_e844ab289dcd47e598c7c8211df3401b\",0]"}]
+</send_user_message_question_reply>
