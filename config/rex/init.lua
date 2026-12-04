@@ -849,6 +849,7 @@ local bindings = {
   { "ctrl+shift+g", "workspace_lock", help = "Lock / unlock workspace keys" },
   { "ctrl+shift+q", "client.host.disconnect", help = "Disconnect host; keep sessions running" },
   { "ctrl+shift+p", "client.palette.toggle", help = "Command palette" },
+  { "ctrl+shift+b", "client.sidebar.toggle", help = "Show / hide tab sidebar" },
   { "ctrl+shift+/", "workspace_help", help = "This help" },
   "Panes",
   { "ctrl+shift+n", "pane.split.auto", help = "New / close pane" },
