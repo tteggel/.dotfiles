@@ -1,0 +1,5 @@
+time to remove zellij, rex is my boy now. carefully unpick zellij and thoroughly remove vestiges from the repo. use the opportunity to simplify as much as possible - dual session support and zellij assumptions will have added complexity that is now unnecessary.
+
+---
+
+commit
