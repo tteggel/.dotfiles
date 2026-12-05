@@ -100,9 +100,9 @@ class Workspace(unittest.TestCase):
         # workspace records its tools.
         state = Path(self.env["REX_WORKSPACE_STATE"])
         state.mkdir()
-        tools = {self.ids[label]: {"label": label} for label in ["Git", "Yazi", "Terminal"]}
+        members = {self.ids[label]: {"label": label, "acc": 1} for label in ["Git", "Yazi", "Terminal"]}
         (state / f"{self.sid}.json").write_text(json.dumps({"windows": {self.window()["window_id"]: {
-            "tools": tools, "history": []}}}))
+            "members": members, "last_accordion": 1, "history": []}}}))
 
     def tearDown(self):
         api("session.destroy", session_id=self.sid)
@@ -350,6 +350,47 @@ return true
         self.assertEqual(self.fingerprint(), before)
         self.assert_alive()
 
+    def test_wrap_slurp_and_splice(self):
+        self.action("code_tool_git", "Git")
+        self.assertEqual(self.action("workspace_wrap", "Claude"), {"wrapped": "Claude"})
+        self.assertEqual(self.describe(),
+                         "(row (col (acc Claude*) Codex) (acc Git* Yazi Terminal))")
+        self.action("workspace_slurp", "Claude", direction="down")
+        self.assertEqual(self.describe(), "(row (acc Claude* Codex) (acc Git* Yazi Terminal))")
+        self.assertEqual(self.heights("Claude", "Codex"), [.985, .015])
+        self.assertNotEqual(self.placed()["Codex"], self.ids["Codex"], "Codex collapses to a summary")
+        self.action("workspace_splice", "Claude")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git* Yazi Terminal))")
+        self.assertEqual(self.heights("Claude", "Codex"), [.5, .5])
+        self.assertEqual(self.placed()["Codex"], self.ids["Codex"])
+        self.assertEqual(self.window()["focused_block_id"], self.ids["Claude"])
+        self.assert_alive()
+
+    def test_split_and_join_undo_each_other(self):
+        self.action("code_tool_yazi", "Git")
+        self.action("workspace_split", "Yazi")
+        self.assertEqual(self.describe(),
+                         "(row (col Claude Codex) (col (acc Git*) (acc Yazi* Terminal)))")
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.4925, .4925, .015])
+        # Focus crosses between them without collapsing either.
+        self.action("workspace_focus", "Yazi", direction="up")
+        self.assertEqual(self.window()["focused_block_id"], self.ids["Git"])
+        self.action("workspace_focus", "Git", direction="down")
+        self.assertEqual(self.window()["focused_block_id"], self.ids["Yazi"])
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.4925, .4925, .015])
+        self.action("workspace_join", "Yazi")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git Yazi* Terminal))")
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.015, .97, .015])
+        self.assert_alive()
+
+    def test_eject_the_focused_member(self):
+        self.action("code_tool_git", "Git")
+        self.action("workspace_eject", "Git")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Yazi* Terminal) Git))")
+        self.assertEqual(self.heights("Yazi", "Terminal", "Git"), [.485, .015, .5])
+        self.assertEqual(self.window()["focused_block_id"], self.ids["Git"])
+        self.assert_alive()
+
     def test_new_pane_in_the_tools_joins_the_accordion(self):
         self.action("code_tool_git", "Git")
         added = self.action("workspace_new_pane", "Git")
@@ -536,7 +577,7 @@ return result
         self.addCleanup(api, "session.destroy", session_id=other["session_id"])
         elsewhere = api("session.view", session_id=other["session_id"])["windows"][0]["window_id"]
         ended = "session:00000000-0000-7000-8000-000000000000"
-        entry = {"tools": {}, "history": [], "project": "/elsewhere"}
+        entry = {"members": {}, "history": [], "project": "/elsewhere"}
         state = Path(self.env["REX_WORKSPACE_STATE"])
         (state / f"{self.sid}.json").unlink()
         for session, window in [(other["session_id"], elsewhere),

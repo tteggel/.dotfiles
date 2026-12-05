@@ -206,8 +206,14 @@ and paste retain Rex's native Windows behavior outside lock.
   period) pulls the pane below, above, left or right of the accordion in as a
   strip; barf (Ctrl+Alt+Shift+] and [) pushes the bottom or top member out
   through that edge, where it stays as an ordinary pane. Barf and slurp from
-  the same side undo each other. `config/rex/init.lua` reads Rex's two-way
-  splits as rows and columns, and only accordion membership is saved; the
+  the same side undo each other. Eject (Ctrl+Alt+Shift+E) sends the focused
+  member out through the bottom. Wrap (Ctrl+Alt+Shift+W) makes the focused pane
+  an accordion of its own, and splice (Ctrl+Alt+Shift+S) dissolves one back
+  into ordinary panes. Split (Ctrl+Alt+Shift+X) cuts an accordion in two above
+  the focused member, and join (Ctrl+Alt+Shift+M) merges it with the accordion
+  next to it, undoing a split. `config/rex/init.lua` reads Rex's two-way
+  splits as rows and columns; only each member's accordion ID is saved, so
+  two accordions can share a column. The
   palette's **Describe workspace layout** writes the result in the tests'
   notation, such as `(row (col Claude Codex) (acc Git* Yazi Terminal))`, where
   `*` marks an open member. Opposite resize
