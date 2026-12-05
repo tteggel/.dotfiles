@@ -115,13 +115,6 @@ local function logical_id(ws, id)
   return id
 end
 
-local function load_workspace(session_id, window)
-  local state, saved = load_workspace_state(session_id)
-  local ws = state.windows[window.window_id] or { members = {}, history = {} }
-  state.windows[window.window_id] = ws
-  return ws, state, saved
-end
-
 -- Forget this session's windows that have closed.
 local function prune_windows(state, view)
   local open = {}
@@ -174,7 +167,9 @@ end
 local function open_workspace(ctx)
   local window, view = window_for(ctx)
   if not window then return nil end
-  local ws, state, saved = load_workspace(view.session_id, window)
+  local state, saved = load_workspace_state(view.session_id)
+  local ws = state.windows[window.window_id] or { members = {}, history = {} }
+  state.windows[window.window_id] = ws
   return { ctx = ctx, view = view, window = window, ws = ws, state = state, saved = saved,
     id = logical_id(ws, ctx.block_id or window.focused_block_id) }
 end
@@ -251,6 +246,12 @@ local function replace_block(w, before, after)
   w.blocks[after], w.blocks[before] = "placed", "detached"
 end
 
+-- Close a block without waiting for it, and forget it.
+local function close_block(w, id)
+  rex.call("block.close", { session_id = w.ctx.session_id, block_id = id })
+  if w.blocks then w.blocks[id] = nil end
+end
+
 -- Summary terminals occupy collapsed slots. The real terminals are detached,
 -- so a tiny pane never makes a full-screen program redraw at an unusable size.
 -- Refreshes the window only if it changed anything; callers restore focus.
@@ -270,14 +271,8 @@ local function sync_summaries(w)
     if not present[live] or (summary and not present[summary]) then
       -- Closing a visible summary closes its hidden terminal as well. The
       -- renderer handles mouse closes; this also reconciles reloads and races.
-      if present[live] == "detached" then
-        rex.call("block.close", { session_id = ctx.session_id, block_id = live })
-        present[live] = nil
-      end
-      if summary and present[summary] then
-        rex.call("block.close", { session_id = ctx.session_id, block_id = summary })
-        present[summary] = nil
-      end
+      if present[live] == "detached" then close_block(w, live) end
+      if summary and present[summary] then close_block(w, summary) end
       ws.members[live], w.dirty, changed = nil, true, true
     else
       local visible = rects[live] and live or summary
@@ -359,8 +354,14 @@ local function read_layout(window, ws)
   end
 end
 
-local function first_visible(node)
-  return node.visible or first_visible(node.children[1])
+local function first_block(node)
+  return node.block_id or first_block(node.split.before)
+end
+
+local function sum(list, from, to)
+  local total = 0
+  for i = from or 1, to or #list do total = total + list[i] end
+  return total
 end
 
 -- Give a container's children these sizes along its axis. Move only the
@@ -368,18 +369,13 @@ end
 -- every summary strip, even one that moves nothing. Returns whether any moved.
 local function set_sizes(w, container, sizes)
   local moved = false
-  local function sum(from, to)
-    local total = 0
-    for i = from, to do total = total + sizes[i] end
-    return total
-  end
   for _, s in ipairs(container.splits) do
-    local ratio = sum(s.first, s.mid) / sum(s.first, s.last)
+    local ratio = sum(sizes, s.first, s.mid) / sum(sizes, s.first, s.last)
     if math.abs(ratio - s.split.ratio) > 0.000001 then
       checked(rex.session.resize_pane{
         session_id = w.ctx.session_id, direction = s.split.direction, ratio = ratio,
-        before_block_id = first_visible(container.children[s.first]),
-        after_block_id = first_visible(container.children[s.mid + 1]),
+        before_block_id = first_block(s.split.before),
+        after_block_id = first_block(s.split.after),
       })
       moved = true
     end
@@ -405,18 +401,23 @@ local function member_runs(node, ws)
   return runs
 end
 
--- The accordion holding logical block `id`: its ID `acc`, its column `col`
--- (nil for a lone member outside one), the child indexes `first`..`last` of
--- its run, its `members` top to bottom, their `heights`, and `index`, the
+-- The accordion holding logical block `id`: its ID `acc`, the layout `tree`
+-- it was found in, its column `col`, the child indexes `first`..`last` of its
+-- run, its `members` top to bottom, their `heights`, and `index`, the
 -- position of `id`. Nil if `id` is in none.
 local function accordion(w, id)
+  local tree = w.ws.members[id] and read_layout(w.window, w.ws)
+  if not tree then return nil end
   local function found(node, run, index)
     local members, heights = {}, {}
     for k, j in ipairs(run) do
       members[k], heights[k] = node.children[j], node.children[j].rect[4]
     end
-    return { acc = w.ws.members[id].acc, col = node.kind == "col" and node or nil,
-      first = run[1], last = run[#run], members = members, heights = heights, index = index }
+    -- A member outside any column has one of its own, with no divider.
+    local col, first = node, run[1]
+    if node.kind ~= "col" then col, first = { kind = "col", children = { members[1] }, splits = {} }, 1 end
+    return { acc = w.ws.members[id].acc, tree = tree, col = col, first = first,
+      last = first + #run - 1, members = members, heights = heights, index = index }
   end
   local function find(node)
     for _, run in ipairs(member_runs(node, w.ws)) do
@@ -429,11 +430,8 @@ local function accordion(w, id)
       if a then return a end
     end
   end
-  local tree = read_layout(w.window, w.ws)
-  if not (tree and w.ws.members[id]) then return nil end
   -- The whole layout can be one block.
-  if not tree.kind then return tree.id == id and found({ children = { tree } }, { 1 }, 1) or nil end
-  return find(tree)
+  return find({ children = { tree } })
 end
 
 -- A new accordion's ID.
@@ -445,7 +443,6 @@ end
 -- Give accordion `a`'s members these heights. The rest of its column keeps
 -- its own. Returns whether any divider moved.
 local function set_heights(w, a, heights)
-  if not a.col then return false end
   local sizes = {}
   for i, child in ipairs(a.col.children) do
     sizes[i] = (i >= a.first and i <= a.last) and heights[i - a.first + 1] or child.rect[4]
@@ -453,10 +450,17 @@ local function set_heights(w, a, heights)
   return set_sizes(w, a.col, sizes)
 end
 
+-- Give `a`'s members these heights, then show programs and strips to match.
+local function apply_heights(w, a, heights)
+  if set_heights(w, a, heights) then refresh(w) end
+  sync_summaries(w)
+end
+
 -- The model in the tests' notation, such as
 --   (row (col Claude Codex) (acc Git* Yazi Terminal))
 -- where * marks an open member, not collapsed to a strip. A column that is
--- all one accordion is written as just the accordion.
+-- all one accordion is written as just the accordion, and the wrapper
+-- around the layout as its one child.
 local function describe(w)
   local labels = {}
   for _, layer in ipairs(w.window.layers) do
@@ -466,39 +470,32 @@ local function describe(w)
     local label = labels[leaf.visible] or leaf.visible
     return label:find("[%s()\"]") and string.format("%q", label) or label
   end
-  local function run_text(node, run)
-    local members = {}
-    for _, j in ipairs(run) do
-      local leaf = node.children[j]
-      members[#members + 1] = name(leaf) .. (is_collapsed(leaf.rect[4]) and "" or "*")
-    end
-    return "(acc " .. table.concat(members, " ") .. ")"
-  end
   local function write(node)
-    local runs = member_runs(node, w.ws)
-    local run_at = {}
+    local runs, run_at = member_runs(node, w.ws), {}
     for _, run in ipairs(runs) do run_at[run[1]] = run end
     local parts, i = {}, 1
     while i <= #node.children do
       local child, run = node.children[i], run_at[i]
       if run then
-        parts[#parts + 1] = run_text(node, run)
+        local members = {}
+        for _, j in ipairs(run) do
+          local leaf = node.children[j]
+          members[#members + 1] = name(leaf) .. (is_collapsed(leaf.rect[4]) and "" or "*")
+        end
+        parts[#parts + 1] = "(acc " .. table.concat(members, " ") .. ")"
         i = run[#run] + 1
       else
         parts[#parts + 1] = child.kind and write(child) or name(child)
         i = i + 1
       end
     end
-    if node.kind == "col" and #runs == 1 and #runs[1] == #node.children then return parts[1] end
+    if not node.kind or (node.kind == "col" and #runs == 1 and #runs[1] == #node.children) then
+      return parts[1]
+    end
     return "(" .. node.kind .. " " .. table.concat(parts, " ") .. ")"
   end
   local tree = read_layout(w.window, w.ws)
-  if not tree then return "()" end
-  if not tree.kind then
-    local root = { children = { tree } }
-    return w.ws.members[tree.id] and run_text(root, { 1 }) or name(tree)
-  end
-  return write(tree)
+  return tree and write({ children = { tree } }) or "()"
 end
 
 -- The leaf beside `rect` in `direction` that shares most of that edge.
@@ -522,47 +519,44 @@ local function neighbour(tree, rect, direction)
       best, most = node, overlap
     end
   end
-  if tree then visit(tree) end
+  visit(tree)
   return best
+end
+
+-- The index of the first of the largest `heights`, other than `except`.
+local function largest(heights, except)
+  local result
+  for i, height in ipairs(heights) do
+    if i ~= except and (not result or height > heights[result]) then result = i end
+  end
+  return result
 end
 
 -- Where focus enters accordion `id` is in from outside it: the member last
 -- left if it is still open, otherwise the largest. Rex itself would pick the
 -- nearest pane, often a one-row strip at the column's end.
-local function selected_tool(w, id)
+local function entry_member(w, id)
   local a = accordion(w, id)
   if not a then return nil end
-  local largest = 1
   for i, member in ipairs(a.members) do
     if w.ws.members[member.id].selected and not is_collapsed(a.heights[i]) then return member.id end
-    if a.heights[i] > a.heights[largest] then largest = i end
   end
-  return a.members[largest].id
+  return a.members[largest(a.heights)].id
 end
 
-local function largest_other(heights, selected)
-  local largest
-  for i, height in ipairs(heights) do
-    if i ~= selected and (not largest or height > heights[largest]) then largest = i end
-  end
-  return largest
-end
-
--- Focus logical tool `target`, first giving it the largest tool's accordion
--- space if it is collapsed. `w` must be synced.
+-- Focus logical member `target`, first giving it the largest member's space
+-- if it is collapsed. `w` must be synced.
 local function expand(w, target)
   if not w.ws.members[target] then error("Focus a tool in an accordion before expanding it", 0) end
   local a = accordion(w, target)
-  local donor = a and largest_other(a.heights, a.index)
-  -- An already open split keeps its height. A collapsed tool takes the
-  -- largest tool's accordion space; other manually opened splits stay put.
+  local donor = a and largest(a.heights, a.index)
+  -- An already open split keeps its height. A collapsed member takes the
+  -- largest member's space; other manually opened splits stay put.
   if donor and is_collapsed(a.heights[a.index]) then
     local heights = a.heights
     heights[a.index] = heights[a.index] + heights[donor] - collapsed_tool_height
     heights[donor] = collapsed_tool_height
-    set_heights(w, a, heights)
-    refresh(w)
-    sync_summaries(w)
+    apply_heights(w, a, heights)
   end
   focus_visible(w, target)
   return { tool = w.ws.members[target].label, window_id = w.window.window_id }
@@ -587,13 +581,14 @@ local function expand_tool(ctx, name, if_focused)
   end)
 end
 
-local function first_block(node)
-  return node.block_id or first_block(node.split.before)
-end
-
+-- Each leaf records its accordion, so a change of membership, like one of
+-- layout, starts a new undo history.
 local function snapshot(window, ws)
   local function copy(node)
-    if node.block_id then return { block_id = logical_id(ws, node.block_id) } end
+    if node.block_id then
+      local id = logical_id(ws, node.block_id)
+      return { block_id = id, acc = ws.members[id] and ws.members[id].acc }
+    end
     return { split = { direction = node.split.direction, ratio = node.split.ratio,
       before = copy(node.split.before), after = copy(node.split.after) } }
   end
@@ -606,7 +601,7 @@ end
 
 local function signature(saved)
   local function node_key(node)
-    if node.block_id then return node.block_id end
+    if node.block_id then return node.block_id .. (node.acc and "@" .. node.acc or "") end
     local s = node.split
     return s.direction .. string.format("(%.17g,", s.ratio)
       .. node_key(s.before) .. "," .. node_key(s.after) .. ")"
@@ -705,8 +700,8 @@ local function edit_workspace(ctx, kind, operation, change)
       table.remove(ws.history)
       refresh(w)
     else
-      -- A mouse resize, close, or new split starts a new history. Never replay a
-      -- saved arrangement over an unrelated structural edit.
+      -- A mouse resize, close, new split or accordion edit starts a new
+      -- history. Never replay a saved arrangement over an unrelated edit.
       if last and last.after ~= signature(before) then ws.history = {} end
       change(w, focused)
       refresh(w)
@@ -727,44 +722,39 @@ action{
   run = function(ctx, args)
     return edit_workspace(ctx, "resize", args.grow and "grow" or "shrink", function(w, focused)
       local a = accordion(w, focused)
-      local tools, heights, selected = a and a.members, a and a.heights, a and a.index
-      local open, total = 0, 0
-      for _, height in ipairs(heights or {}) do
-        if not is_collapsed(height) then open = open + 1 end
-        total = total + height
-      end
-      -- A strip, or a tool sharing the column with other open splits, trades
-      -- height with them. A tool open alone already has the column's height,
-      -- so it grows and shrinks the column's width, like any other pane.
-      if selected and #tools > 1 and (open > 1 or is_collapsed(heights[selected])) then
-        if args.grow then
-          local remaining = math.min(resize_step, total - (#tools - 1) * collapsed_tool_height - heights[selected])
-          local neighbors = {}
-          for i = 1, #tools do if i ~= selected then neighbors[#neighbors + 1] = i end end
-          table.sort(neighbors, function(a, b) return math.abs(a - selected) < math.abs(b - selected) end)
-          for _, i in ipairs(neighbors) do
-            local delta = math.max(0, math.min(remaining, heights[i] - collapsed_tool_height))
-            heights[i], heights[selected], remaining = heights[i] - delta, heights[selected] + delta, remaining - delta
+      if a and #a.members > 1 then
+        local heights, selected, open = a.heights, a.index, 0
+        for _, height in ipairs(heights) do
+          if not is_collapsed(height) then open = open + 1 end
+        end
+        -- A strip, or a member sharing the accordion with other open ones,
+        -- trades height with them. A member open alone already has the
+        -- accordion's height, so it moves the column's side, like any pane.
+        if open > 1 or is_collapsed(heights[selected]) then
+          if args.grow then
+            local remaining = math.min(resize_step,
+              sum(heights) - (#heights - 1) * collapsed_tool_height - heights[selected])
+            local neighbors = {}
+            for i = 1, #heights do if i ~= selected then neighbors[#neighbors + 1] = i end end
+            table.sort(neighbors, function(x, y) return math.abs(x - selected) < math.abs(y - selected) end)
+            for _, i in ipairs(neighbors) do
+              local delta = math.max(0, math.min(remaining, heights[i] - collapsed_tool_height))
+              heights[i], heights[selected], remaining = heights[i] - delta, heights[selected] + delta, remaining - delta
+            end
+          else
+            local receiver = largest(heights, selected)
+            local delta = math.max(0, math.min(resize_step, heights[selected] - collapsed_tool_height))
+            heights[selected], heights[receiver] = heights[selected] - delta, heights[receiver] + delta
           end
-        else
-          local receiver = largest_other(heights, selected)
-          local delta = math.max(0, math.min(resize_step, heights[selected] - collapsed_tool_height))
-          heights[selected], heights[receiver] = heights[selected] - delta, heights[receiver] + delta
-        end
-        set_heights(w, a, heights)
-        return
-      end
-      -- A tool moves the column's side, never a divider inside the column.
-      local parent
-      for _, candidate in ipairs(enclosing_splits(w.window, w.ws, focused)) do
-        if not selected or candidate.split.direction == "horizontal" then
-          parent = candidate
-          break
+          return set_heights(w, a, heights)
         end
       end
-      if parent then
-        nudge(ctx, parent.split, (args.grow and resize_step or -resize_step)
-          * (parent.side == "before" and 1 or -1))
+      -- A member moves its column's side, never a divider inside the column.
+      for _, parent in ipairs(enclosing_splits(w.window, w.ws, focused)) do
+        if not a or parent.split.direction == "horizontal" then
+          return nudge(ctx, parent.split, (args.grow and resize_step or -resize_step)
+            * (parent.side == "before" and 1 or -1))
+        end
       end
     end)
   end,
@@ -779,15 +769,13 @@ action{
     if args.direction ~= "up" and args.direction ~= "down" then error("Use up or down", 0) end
     return edit_workspace(ctx, "height", args.direction, function(w, focused)
       local a = accordion(w, focused)
-      local tools, heights, selected = a and a.members, a and a.heights, a and a.index
-      if selected and #tools > 1 then
-        local before = selected > 1 and selected - 1 or 1
+      if a and #a.members > 1 then
+        local heights, before = a.heights, math.max(a.index - 1, 1)
         local donor = args.direction == "up" and before or before + 1
         local receiver = args.direction == "up" and before + 1 or before
         local delta = math.max(0, math.min(resize_step, heights[donor] - collapsed_tool_height))
         heights[donor], heights[receiver] = heights[donor] - delta, heights[receiver] + delta
-        set_heights(w, a, heights)
-        return
+        return set_heights(w, a, heights)
       end
       for _, parent in ipairs(enclosing_splits(w.window, w.ws, focused)) do
         if parent.split.direction == "vertical" then
@@ -829,31 +817,29 @@ action{
     if not w then return end
     return update_workspace(w, function()
       local id, ws = w.id, w.ws
-      local tool = ws.members[id]
+      local member = ws.members[id]
       local focused = logical_id(ws, w.window.focused_block_id) == id
-      -- A member staying in the closed tool's accordion, to find it again.
-      local a = tool and accordion(w, id)
+      -- A member staying in the closed member's accordion, to find it again.
+      local a = member and accordion(w, id)
       local other = a and (a.members[a.index - 1] or a.members[a.index + 1])
       checked(rex.call("block.close", { session_id = ctx.session_id, block_id = id }))
-      if tool and tool.summary_id then
-        rex.call("block.close", { session_id = ctx.session_id, block_id = tool.summary_id })
-      end
-      ws.members[id], ws.history, w.dirty = nil, {}, true
-      -- The block beside a closed tool takes its space. Show the program of a
-      -- strip that grows now, not at the next key, and keep focus in the column.
-      if tool and refresh(w) then
+      if member and member.summary_id then close_block(w, member.summary_id) end
+      ws.members[id], w.dirty = nil, true
+      -- The block beside a closed member takes its space. Show the program of
+      -- a strip that grows now, not at the next key, and keep focus in the column.
+      if member and refresh(w) then
         sync_summaries(w)
-        local next_tool = focused and other and selected_tool(w, other.id)
-        if next_tool then focus_visible(w, next_tool) end
+        local next_member = focused and other and entry_member(w, other.id)
+        if next_member then focus_visible(w, next_member) end
       end
     end)
   end,
 }
 
 -- The first free "Terminal N" label, numbering from 2 after the original.
-local function new_tool_label(ws)
+local function new_terminal_label(ws)
   local used = {}
-  for _, tool in pairs(ws.members) do used[tool.label] = true end
+  for _, member in pairs(ws.members) do used[member.label] = true end
   local n = 2
   while used["Terminal " .. n] do n = n + 1 end
   return "Terminal " .. n
@@ -872,34 +858,31 @@ action{
       sync_summaries(w)
       local a = accordion(w, w.id)
       if not a then return nil end
-      local tools, heights, selected = a.members, a.heights, a.index
-      local donor = selected
-      for i, height in ipairs(heights) do
-        if height > heights[donor] + 0.000001 then donor = i end
-      end
+      local heights, focused = a.heights, a.index
+      -- The largest member gives its space, the focused one if it is as large.
+      local donor = largest(heights)
+      if heights[focused] > heights[donor] - 0.000001 then donor = focused end
       local final = {}
       for i, height in ipairs(heights) do
         final[#final + 1] = i == donor and collapsed_tool_height or height
-        if i == selected then final[#final + 1] = heights[donor] - collapsed_tool_height end
+        if i == focused then final[#final + 1] = heights[donor] - collapsed_tool_height end
       end
-      local label = new_tool_label(w.ws)
+      local label = new_terminal_label(w.ws)
       local id = checked(rex.session.new_block{
         session_id = ctx.session_id, label = label, flavor = terminal .. ".shell",
         options = { cwd = cwd_for({ block_id = w.id }) },
       }).block_id
-      w.ws.members[id], w.blocks[id], w.dirty = { label = label, acc = a.acc }, "detached", true
-      -- When the focused tool is the largest, as when it is expanded, this
+      w.ws.members[id], w.dirty = { label = label, acc = a.acc }, true
+      -- When the focused member is the largest, as when it is expanded, this
       -- split alone gives both their final heights.
       checked(rex.session.move_block{
-        session_id = ctx.session_id, block_id = id, anchor_block_id = tools[selected].visible,
+        session_id = ctx.session_id, block_id = id, anchor_block_id = a.members[focused].visible,
         direction = "vertical", side = "after",
-        ratio = donor == selected and collapsed_tool_height / heights[selected] or 0.5,
+        ratio = donor == focused and collapsed_tool_height / heights[focused] or 0.5,
       })
-      w.blocks[id], w.ws.history = "placed", {}
+      w.blocks[id] = "placed"
       refresh(w)
-      local joined = accordion(w, id)
-      if joined and set_heights(w, joined, final) then refresh(w) end
-      sync_summaries(w)
+      apply_heights(w, accordion(w, id), final)
       focus_visible(w, id)
       return { tool = label, block_id = id }
     end)
@@ -920,23 +903,20 @@ action{
 
 -- Members `ids` leave their accordions and show their programs, which must
 -- come before closing their summaries: closing a summary closes a program it
--- hid. Call after giving them room and syncing summaries.
+-- hid. Call after giving them room.
 local function leave(w, ids)
   local replaced = false
   for _, id in ipairs(ids) do
-    local member = w.ws.members[id]
     local shown = visible_id(w.window, w.ws, id)
     if shown and shown ~= id then
       replace_block(w, shown, id)
       replaced = true
     end
-    if member.summary_id then
-      rex.call("block.close", { session_id = w.ctx.session_id, block_id = member.summary_id })
-      w.blocks[member.summary_id] = nil
-    end
+    local summary = w.ws.members[id].summary_id
+    if summary then close_block(w, summary) end
     w.ws.members[id] = nil
   end
-  w.ws.history, w.dirty = {}, true
+  w.dirty = true
   if replaced then refresh(w) end
 end
 
@@ -944,26 +924,24 @@ end
 -- joins it as a strip, at the top from above and otherwise at the bottom.
 -- From above or below it already shares the column, so its height goes to
 -- the largest member, and barf gives it back. From the side it moves in,
--- leaving its space to its old neighbours. Focus stays where it was.
-local function slurp(w, direction)
-  local a = accordion(w, w.id)
-  if not a then error("Focus an accordion before slurping into it", 0) end
+-- leaving its space to its old neighbours.
+local function slurp(w, a, direction)
   local top, bottom = a.members[1], a.members[#a.members]
   local vertical = direction == "up" or direction == "down"
   local edge = vertical
     and { top.rect[1], top.rect[2], top.rect[3], bottom.rect[2] + bottom.rect[4] - top.rect[2] }
     or a.members[a.index].rect
-  local target = neighbour(read_layout(w.window, w.ws), edge, direction)
+  local target = neighbour(a.tree, edge, direction)
   if not target then return nil end
   local at_top = direction == "up"
-  local next_to = a.col and a.col.children[at_top and a.first - 1 or a.last + 1]
+  local next_to = a.col.children[at_top and a.first - 1 or a.last + 1]
   -- A member of another accordion moves over to this one.
-  local tool = w.ws.members[target.id] or { label = find_block(w.window, target.visible).label }
-  tool.acc, tool.selected = a.acc, nil
+  local member = w.ws.members[target.id] or { label = find_block(w.window, target.visible).label }
+  member.acc, member.selected = a.acc, nil
   local heights = a.heights
-  local donor = largest_other(heights)
+  local donor = largest(heights)
   if vertical and next_to and next_to.id == target.id then
-    tool.outside = target.rect[4]
+    member.outside = target.rect[4]
     heights[donor] = heights[donor] + target.rect[4] - collapsed_tool_height
   else
     checked(rex.session.move_block{
@@ -971,101 +949,74 @@ local function slurp(w, direction)
       anchor_block_id = (at_top and top or bottom).visible,
       direction = "vertical", side = at_top and "before" or "after",
     })
-    w.blocks[target.visible] = "placed"
-    tool.outside = nil
+    refresh(w)
+    member.outside = nil
     heights[donor] = heights[donor] - collapsed_tool_height
   end
   table.insert(heights, at_top and 1 or #heights + 1, collapsed_tool_height)
-  w.ws.members[target.id], w.ws.history, w.dirty = tool, {}, true
-  refresh(w)
-  local joined = accordion(w, w.id)
-  if joined and set_heights(w, joined, heights) then refresh(w) end
-  sync_summaries(w)
-  focus_visible(w, w.id)
-  return { slurped = tool.label }
+  w.ws.members[target.id], w.dirty = member, true
+  apply_heights(w, accordion(w, w.id), heights)
+  return { slurped = member.label }
+end
+
+-- An accordion's heights once member `out` leaves through an edge: it takes
+-- back `outside`, the height it had when slurped, or else half the
+-- accordion's, and the largest member left makes up the difference.
+local function give_back(heights, out, outside)
+  local donor = largest(heights, out)
+  if donor then
+    local delta = math.min((outside or sum(heights) / 2) - heights[out],
+      heights[donor] - collapsed_tool_height)
+    heights[out], heights[donor] = heights[out] + delta, heights[donor] - delta
+  end
+  return heights
 end
 
 -- Barf, as in paredit: the focused accordion's bottom (or top) member leaves
--- through that edge and stays where it is as an ordinary pane. It takes back
--- the height it had when slurped, or else half the accordion's, and the
--- largest member left makes up the difference.
-local function barf(w, edge)
-  local a = accordion(w, w.id)
-  if not a then error("Focus an accordion before barfing from it", 0) end
+-- through that edge and stays where it is as an ordinary pane. `heights`,
+-- if given, stands for the members' current heights.
+local function barf(w, a, edge, heights)
   local out = edge == "top" and 1 or #a.members
-  local leaving = a.members[out]
-  local tool = w.ws.members[leaving.id]
-  local heights, total = a.heights, 0
-  for _, height in ipairs(heights) do total = total + height end
-  local donor = largest_other(heights, out)
-  if donor then
-    local delta = math.min((tool.outside or total / 2) - heights[out],
-      heights[donor] - collapsed_tool_height)
-    heights[out], heights[donor] = heights[out] + delta, heights[donor] - delta
-    if set_heights(w, a, heights) then refresh(w) end
-    sync_summaries(w)
-  end
-  leave(w, { leaving.id })
-  focus_visible(w, w.id)
-  return { barfed = tool.label }
-end
-
--- Wrap, as paredit's M-(: the focused pane becomes an accordion of its own,
--- ready to slurp its neighbours.
-local function wrap(w)
-  if w.ws.members[w.id] then error("This pane is already in an accordion", 0) end
-  local block, layer = find_block(w.window, w.id)
-  if not (block and layer.kind == "tiled") then error("Focus a tiled pane to wrap it", 0) end
-  w.ws.members[w.id] = { label = block.label, acc = new_accordion(w) }
-  w.ws.history = {}
-  return { wrapped = block.label }
+  local leaving = a.members[out].id
+  local member = w.ws.members[leaving]
+  apply_heights(w, a, give_back(heights or a.heights, out, member.outside))
+  leave(w, { leaving })
+  return { barfed = member.label }
 end
 
 -- Splice, as paredit's M-s: the focused accordion dissolves, and its members
 -- stay where they are as ordinary panes sharing its height evenly.
-local function splice(w)
-  local a = accordion(w, w.id)
-  if not a then error("Focus an accordion before splicing it", 0) end
-  local total, heights, ids = 0, {}, {}
-  for _, height in ipairs(a.heights) do total = total + height end
-  for i, member in ipairs(a.members) do heights[i], ids[i] = total / #a.members, member.id end
-  if set_heights(w, a, heights) then refresh(w) end
-  sync_summaries(w)
+local function splice(w, a)
+  local share, heights, ids = sum(a.heights) / #a.members, {}, {}
+  for i, member in ipairs(a.members) do heights[i], ids[i] = share, member.id end
+  apply_heights(w, a, heights)
   leave(w, ids)
-  focus_visible(w, w.id)
   return { spliced = #ids }
 end
 
--- Eject, as niri's expel: the focused member moves to the accordion's bottom,
--- keeping its height (Rex alone would share its space by its split tree), and
--- leaves through it, as barf does.
-local function eject(w)
-  local a = accordion(w, w.id)
-  if not a then error("Focus an accordion before ejecting from it", 0) end
+-- Eject, as niri's expel: the focused member moves to the accordion's bottom
+-- and leaves through it, as barf does. It counts as keeping its height on the
+-- way, which Rex alone would share out by its split tree, so the column
+-- resizes once, to the heights barf gives.
+local function eject(w, a)
+  local heights = a.heights
   if a.index < #a.members then
-    local heights = {}
-    for i, height in ipairs(a.heights) do
-      if i ~= a.index then heights[#heights + 1] = height end
-    end
-    heights[#heights + 1] = a.heights[a.index]
+    table.insert(heights, table.remove(heights, a.index))
     checked(rex.session.move_block{
       session_id = w.ctx.session_id, block_id = a.members[a.index].visible,
       anchor_block_id = a.members[#a.members].visible, direction = "vertical", side = "after",
     })
     refresh(w)
-    local moved = accordion(w, w.id)
-    if moved and set_heights(w, moved, heights) then refresh(w) end
+    a = accordion(w, w.id)
   end
-  return barf(w, "bottom")
+  return barf(w, a, "bottom", heights)
 end
 
 -- Split, as paredit's M-S: the focused accordion splits above the focused
 -- member, which starts a new accordion. A half left without an open member
 -- opens the member next to the split, sharing the largest member's space
 -- evenly with it.
-local function split(w)
-  local a = accordion(w, w.id)
-  if not a then error("Focus an accordion before splitting it", 0) end
+local function split(w, a)
   if a.index == 1 then return nil end
   local acc, heights = new_accordion(w), a.heights
   for i = a.index, #a.members do w.ws.members[a.members[i].id].acc = acc end
@@ -1073,24 +1024,19 @@ local function split(w)
     local open = false
     for i = half[1], half[2] do open = open or not is_collapsed(heights[i]) end
     if not open then
-      local opening, donor = half[3], largest_other(heights, half[3])
+      local opening, donor = half[3], largest(heights, half[3])
       local share = (heights[opening] + heights[donor]) / 2
       heights[opening], heights[donor] = share, share
     end
   end
-  w.ws.history, w.dirty = {}, true
-  if set_heights(w, a, heights) then refresh(w) end
-  sync_summaries(w)
-  focus_visible(w, w.id)
+  apply_heights(w, a, heights)
   return { split = true }
 end
 
 -- Join, as paredit's M-J: the focused accordion and the one next to it in its
 -- column, above or else below, become one. The other's open members collapse
 -- and give their space to the focused member, which undoes a split.
-local function join(w)
-  local a = accordion(w, w.id)
-  if not (a and a.col) then error("Focus an accordion next to another to join them", 0) end
+local function join(w, a)
   local other
   for _, i in ipairs({ a.first - 1, a.last + 1 }) do
     local child = a.col.children[i]
@@ -1099,29 +1045,25 @@ local function join(w)
     end
   end
   if not other then return nil end
-  local height = {}
-  for i, member in ipairs(a.members) do height[member.id] = a.heights[i] end
+  local first, last = math.min(a.first, other.first), math.max(a.last, other.last)
+  local heights, focused = {}, a.first + a.index - first
+  for i = first, last do heights[i - first + 1] = a.col.children[i].rect[4] end
   for i, member in ipairs(other.members) do
-    local h = other.heights[i]
-    if not is_collapsed(h) then
-      height[w.id] = height[w.id] + h - collapsed_tool_height
-      h = collapsed_tool_height
+    local k = other.first - first + i
+    if not is_collapsed(heights[k]) then
+      heights[focused] = heights[focused] + heights[k] - collapsed_tool_height
+      heights[k] = collapsed_tool_height
     end
-    height[member.id] = h
     local record = w.ws.members[member.id]
     record.acc, record.selected = a.acc, nil
   end
-  w.ws.history, w.dirty = {}, true
-  local joined = accordion(w, w.id)
-  local heights = {}
-  for i, member in ipairs(joined.members) do heights[i] = height[member.id] end
-  if set_heights(w, joined, heights) then refresh(w) end
-  sync_summaries(w)
-  focus_visible(w, w.id)
-  return { joined = #joined.members }
+  w.dirty = true
+  apply_heights(w, { col = a.col, first = first, last = last }, heights)
+  return { joined = #heights }
 end
 
--- Each edit runs on the focused pane's workspace, with summaries in sync.
+-- Each edit gets the focused pane's accordion `a`, with summaries in sync,
+-- and focus goes back to the pane after an edit that made a change.
 local function accordion_action(name, title, edit, args, check)
   action{
     name = "workspace_" .. name,
@@ -1134,7 +1076,11 @@ local function accordion_action(name, title, edit, args, check)
       if not w then return end
       return update_workspace(w, function()
         sync_summaries(w)
-        return edit(w, value)
+        local a = accordion(w, w.id)
+        if not a then error("Focus a pane in an accordion first", 0) end
+        local result = edit(w, a, value)
+        if result then focus_visible(w, w.id) end
+        return result
       end)
     end,
   }
@@ -1151,11 +1097,29 @@ accordion_action("barf", "barf the bottom or top member", barf, { edge = "string
   if edge ~= "bottom" and edge ~= "top" then error("Use bottom or top", 0) end
   return edge
 end)
-accordion_action("wrap", "wrap the pane in a new accordion", wrap)
 accordion_action("splice", "dissolve the accordion", splice)
 accordion_action("eject", "eject the focused member", eject)
 accordion_action("split", "split the accordion above the focused member", split)
 accordion_action("join", "join the accordion to the one next to it", join)
+
+-- Wrap, as paredit's M-(: the focused pane becomes an accordion of its own,
+-- ready to slurp its neighbours.
+action{
+  name = "workspace_wrap",
+  title = "Accordion: wrap the pane in a new accordion",
+  category = "Pane",
+  run = function(ctx)
+    local w = open_workspace(ctx)
+    if not w then return end
+    if w.ws.members[w.id] then error("This pane is already in an accordion", 0) end
+    local block, layer = find_block(w.window, w.id)
+    if not (block and layer.kind == "tiled") then error("Focus a tiled pane to wrap it", 0) end
+    return update_workspace(w, function()
+      w.ws.members[w.id] = { label = block.label, acc = new_accordion(w) }
+      return { wrapped = block.label }
+    end)
+  end,
+}
 
 -- Cycle arrangements while keeping terminal processes and focus alive.
 action{
@@ -1219,7 +1183,7 @@ action{
     if not w then return move() end
     return update_workspace(w, function()
       local ws, source = w.ws, w.id
-      -- Remember the tool being left, so focus can come back to it.
+      -- Remember the member being left, so focus can come back to it.
       local leaving = ws.members[source]
       if leaving and not leaving.selected then
         for _, member in pairs(ws.members) do
@@ -1245,12 +1209,9 @@ action{
       local block, layer = find_block(w.window, w.window.focused_block_id)
       local target = block and layer.kind == "tiled" and logical_id(ws, block.block_id)
       if target and ws.members[target] then
-        -- Entering from outside its accordion lands on the selected member.
-        local inside = false
-        for _, tool in ipairs(a and a.members or {}) do inside = inside or tool.id == target end
-        if source and not inside then
-          target = selected_tool(w, target) or target
-        end
+        -- Entering an accordion lands on its entry member. Moves within one
+        -- were handled above, so focus here has either left it or not moved.
+        if target ~= source then target = entry_member(w, target) or target end
         sync_summaries(w)
         return expand(w, target)
       end

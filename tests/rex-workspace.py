@@ -22,6 +22,41 @@ assert(loadfile(rex.args.config))(function(definition)
 end)
 '''
 
+# Lua that runs rex.args.steps, each {action, block_id, args}, and returns how
+# many Rex requests, state loads and saves each step made.
+COUNT_REQUESTS = '''local counts = {}
+local function counting(name, fn)
+  return function(...) counts[name] = (counts[name] or 0) + 1; return fn(...) end
+end
+for _, name in ipairs({ "view", "list_blocks", "focus_block", "focus_direction",
+    "move_block", "detach_block", "resize_pane", "swap_blocks" }) do
+  rex.session[name] = counting(name, rex.session[name])
+end
+local call = rex.call
+rex.call = function(method, ...)
+  counts[method] = (counts[method] or 0) + 1
+  return call(method, ...)
+end
+-- Any read of a saved state file is a load; renaming one into place is a save.
+local state, open, rename = os.getenv("REX_WORKSPACE_STATE") .. "/", io.open, os.rename
+local function saved(path) return path:sub(1, #state) == state end
+io.open = function(path, mode)
+  if saved(path) and (mode or "r") == "r" then counts.load = (counts.load or 0) + 1 end
+  return open(path, mode)
+end
+os.rename = function(from, to)
+  if saved(to) then counts.save = (counts.save or 0) + 1 end
+  return rename(from, to)
+end
+''' + LOAD_ACTIONS + '''local result = {}
+for _, step in ipairs(rex.args.steps) do
+  counts = {}
+  actions[step.action]({ session_id = rex.session_id, block_id = step.block_id }, step.args)
+  result[#result + 1] = counts
+end
+return result
+'''
+
 
 def rex(*args, env=None):
     # Tests target disposable sessions explicitly. An inherited terminal block
@@ -112,8 +147,11 @@ class Workspace(unittest.TestCase):
     def window(self):
         return api("session.view", session_id=self.sid)["windows"][0]
 
-    def placed(self):
-        return {b["label"]: b["block_id"] for l in self.window()["layers"] for b in l["blocks"]}
+    def placed(self, window=None):
+        return {b["label"]: b["block_id"] for l in (window or self.window())["layers"] for b in l["blocks"]}
+
+    def rects(self, window=None):
+        return rects((window or self.window())["layers"][0]["layout"])
 
     def action(self, name, label="Terminal", **args):
         bid = self.placed()[label]
@@ -145,21 +183,31 @@ class Workspace(unittest.TestCase):
                          "opposite steps must restore every original divider")
 
     def column(self):
-        """The tool column top to bottom: (label, height, focused, block ID)."""
+        """The tool column top to bottom: (label, height, focused)."""
         window = self.window()
-        r = rects(window["layers"][0]["layout"])
         labels = {b["block_id"]: b["label"] for l in window["layers"] for b in l["blocks"]}
-        return [(labels[bid], round(rect[3], 6), bid == window["focused_block_id"], bid)
-                for bid, rect in sorted(r.items(), key=lambda item: item[1][1]) if rect[0] > .5]
+        return [(labels[bid], round(rect[3], 6), bid == window["focused_block_id"])
+                for bid, rect in sorted(self.rects(window).items(), key=lambda item: item[1][1])
+                if rect[0] > .5]
 
     def describe(self, label="Claude"):
         """The workspace in the config's notation, read from `label`'s pane."""
         return self.action("workspace_describe", label)["layout"]
 
     def heights(self, *labels):
-        r = rects(self.window()["layers"][0]["layout"])
-        placed = self.placed()
+        window = self.window()
+        r, placed = self.rects(window), self.placed(window)
         return [round(r[placed[label]][3], 6) for label in labels]
+
+    def count_requests(self, steps):
+        """Run actions in one connection, counting each step's requests."""
+        return self.lua(COUNT_REQUESTS, steps=steps)
+
+    def assert_within(self, steps, counts, limits):
+        for step, used, most in zip(steps, counts, limits):
+            for name, limit in most.items():
+                with self.subTest(action=step["action"], request=name):
+                    self.assertLessEqual(used.get(name, 0), limit)
 
     def assert_alive(self):
         for label, bid in self.ids.items():
@@ -178,12 +226,8 @@ class Workspace(unittest.TestCase):
                                      ("Terminal", "up", "down"),
                                      ("Yazi", "left", "right")]:
             with self.subTest(label=label, forward=forward):
-                before = self.fingerprint()
-                for _ in range(4):
-                    self.action("workspace_move", label, direction=forward)
-                for _ in range(4):
-                    self.action("workspace_move", label, direction=back)
-                self.assertEqual(self.fingerprint(), before)
+                self.assert_round_trip("workspace_move", label, {"direction": forward},
+                                       {"direction": back}, steps=4)
         self.assert_alive()
 
     def test_collapsed_tools_have_summaries_and_keep_processes(self):
@@ -235,7 +279,7 @@ return true
 '''
         self.lua(source)
         placed = self.placed()
-        r = rects(self.window()["layers"][0]["layout"])
+        r = self.rects()
         self.assertEqual(placed["Git"], self.ids["Git"])
         for label, height in [("Git", .97), ("Yazi", .015), ("Terminal", .015)]:
             self.assertAlmostEqual(r[placed[label]][3], height)
@@ -265,7 +309,7 @@ return true
         # The Terminal strip Rex focused on the way must not expand afterwards.
         time.sleep(.5)
         self.assertEqual(self.window()["focused_block_id"], self.ids["Yazi"])
-        r = rects(self.window()["layers"][0]["layout"])
+        r = self.rects()
         self.assertAlmostEqual(r[self.ids["Yazi"]][3], .97)
         self.assert_alive()
 
@@ -282,11 +326,11 @@ return true
     def test_growing_collapsed_tool_opens_a_split(self):
         self.action("code_tool_git", "Git")
         self.action("workspace_resize", grow=True)
-        r = rects(self.window()["layers"][0]["layout"])
+        r = self.rects()
         self.assertAlmostEqual(r[self.ids["Terminal"]][3], .065)
         self.assertAlmostEqual(r[self.ids["Git"]][3], .92)
         self.action("workspace_focus", "Git", direction="down")
-        r = rects(self.window()["layers"][0]["layout"])
+        r = self.rects()
         self.assertAlmostEqual(r[self.ids["Terminal"]][3], .065,
                                msg="opening Yazi must preserve the Terminal split")
         self.assertAlmostEqual(r[self.ids["Yazi"]][3], .92)
@@ -297,7 +341,7 @@ return true
         self.action("code_tool_yazi", "Git")
         for grow, width in [(True, .50), (True, .55), (False, .50), (False, .45), (False, .40)]:
             self.action("workspace_resize", "Yazi", grow=grow)
-            r = rects(self.window()["layers"][0]["layout"])
+            r = self.rects()
             with self.subTest(grow=grow, width=width):
                 self.assertAlmostEqual(r[self.ids["Yazi"]][2], width)
                 self.assertAlmostEqual(r[self.ids["Yazi"]][3], .97)
@@ -396,7 +440,7 @@ return true
         self.action("code_tool_git", "Git")
         added = self.action("workspace_new_pane", "Git")
         self.assertEqual(added["tool"], "Terminal 2")
-        self.assertEqual([(label, height, focused) for label, height, focused, _ in self.column()],
+        self.assertEqual(self.column(),
                          [("Git", .015, False), ("Terminal 2", .955, True),
                           ("Yazi", .015, False), ("Terminal", .015, False)],
                          "the new terminal opens expanded below Git, which collapses")
@@ -414,7 +458,7 @@ return true
         self.assertEqual(self.placed()["Terminal 2"], added["block_id"])
         # Another joins below it, and the column keeps every strip.
         self.action("workspace_new_pane", "Terminal 2")
-        self.assertEqual([(label, height) for label, height, _, _ in self.column()],
+        self.assertEqual([(label, height) for label, height, _ in self.column()],
                          [("Git", .015), ("Terminal 2", .015), ("Terminal 3", .94),
                           ("Yazi", .015), ("Terminal", .015)])
         self.assert_alive()
@@ -425,7 +469,7 @@ return true
         self.action("workspace_close", "Terminal 2")
         self.assertNotIn(added["block_id"],
                          {b["block_id"] for b in api("session.list_blocks", session_id=self.sid)["blocks"]})
-        self.assertEqual([(label, height, focused) for label, height, focused, _ in self.column()],
+        self.assertEqual(self.column(),
                          [("Git", .97, True), ("Yazi", .015, False), ("Terminal", .015, False)])
         self.assertEqual(self.placed()["Git"], self.ids["Git"],
                          "Git's program, not its stretched summary, takes the space back")
@@ -516,41 +560,9 @@ return queued
         # Every layout or focus change wakes each summary strip, and each read
         # or state write delays the key. Count them so they cannot creep back.
         self.action("code_tool_git", "Git")
-        source = '''local counts = {}
-local function counting(name, fn)
-  return function(...) counts[name] = (counts[name] or 0) + 1; return fn(...) end
-end
-for _, name in ipairs({ "view", "list_blocks", "focus_block", "focus_direction",
-    "move_block", "detach_block", "resize_pane", "swap_blocks" }) do
-  rex.session[name] = counting(name, rex.session[name])
-end
-local call = rex.call
-rex.call = function(method, ...)
-  counts[method] = (counts[method] or 0) + 1
-  return call(method, ...)
-end
--- Any read of a saved state file is a load; renaming one into place is a save.
-local state, open, rename = os.getenv("REX_WORKSPACE_STATE") .. "/", io.open, os.rename
-local function saved(path) return path:sub(1, #state) == state end
-io.open = function(path, mode)
-  if saved(path) and (mode or "r") == "r" then counts.load = (counts.load or 0) + 1 end
-  return open(path, mode)
-end
-os.rename = function(from, to)
-  if saved(to) then counts.save = (counts.save or 0) + 1 end
-  return rename(from, to)
-end
-''' + LOAD_ACTIONS + '''local result = {}
-for _, step in ipairs(rex.args.steps) do
-  counts = {}
-  actions[step.action]({ session_id = rex.session_id, block_id = step.block_id }, step.args)
-  result[#result + 1] = counts
-end
-return result
-'''
         steps = [{"action": "workspace_focus", "block_id": self.ids["Git"], "args": {"direction": "down"}},
                  {"action": "code_tool_yazi", "block_id": self.ids["Yazi"], "args": {}}]
-        counts = self.lua(source, steps=steps)
+        counts = self.count_requests(steps)
         self.assertEqual(self.placed()["Yazi"], self.ids["Yazi"])
         # The session's state file already exists, so no save lists sessions.
         limits = [
@@ -565,10 +577,29 @@ return result
              "move_block": 0, "detach_block": 0, "swap_blocks": 0, "load": 1, "save": 0,
              "session.list": 0},
         ]
-        for step, used, most in zip(steps, counts, limits):
-            for name, limit in most.items():
-                with self.subTest(action=step["action"], request=name):
-                    self.assertLessEqual(used.get(name, 0), limit)
+        self.assert_within(steps, counts, limits)
+
+    def test_accordion_edits_make_few_requests(self):
+        self.action("code_tool_git", "Git")
+        git = self.ids["Git"]
+        steps = [{"action": "workspace_barf", "block_id": git, "args": {}},
+                 {"action": "workspace_slurp", "block_id": git, "args": {"direction": "down"}},
+                 {"action": "workspace_eject", "block_id": git, "args": {}}]
+        counts = self.count_requests(steps)
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Yazi* Terminal) Git))")
+        self.assertEqual(self.heights("Yazi", "Terminal", "Git"), [.485, .015, .5])
+        limits = [
+            # Two dividers move, and Terminal's program replaces its summary.
+            {"view": 3, "resize_pane": 2, "move_block": 1, "detach_block": 1},
+            # Terminal already shares the column: nothing moves but two dividers,
+            # and the window is read again only after they move.
+            {"view": 3, "resize_pane": 2, "move_block": 1, "detach_block": 1},
+            # Open Git moves to the bottom and the dividers move once, to the
+            # heights barf gives; Yazi's program replaces its summary.
+            {"view": 4, "resize_pane": 2, "move_block": 2, "detach_block": 1},
+        ]
+        self.assert_within(steps, counts, limits)
+        self.assert_alive()
 
     def test_saving_forgets_closed_windows_but_not_other_sessions(self):
         # Each session saves to its own file. Its first save also deletes the
