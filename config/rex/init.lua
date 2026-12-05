@@ -1592,7 +1592,7 @@ local bindings = {
   { label = "Esc", help = "Cancel search / leave scroll mode" },
 }
 local help_notes = {
-  "Collapsed tools show directory and Git summaries; their programs keep running.",
+  "Collapsed tools show their program, its status and alerts, directory and Git.",
   "Growing a strip opens a split; moving focus keeps other open splits.",
   "A tool open alone resizes its accordion, or the width of a column it fills.",
   "New panes opened from the tools join them, below the focused tool.",

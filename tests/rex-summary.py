@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""The summary strip's naming, Git parsing, reports and layout, and the zsh hook
+that reports commands, without a Rex server.
+
+Run: python3 tests/rex-summary.py
+"""
+import base64
+import importlib.util
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("summary", ROOT / "config/rex/summary.py")
+summary = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(summary)
+
+ZSH_HOOK = ROOT / "config/rex/command-status.zsh"
+SGR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def plain(line):
+    return SGR.sub("", line)
+
+
+def stamp(seconds_ago):
+    """An RFC 3339 time as Rex writes it, with nanoseconds."""
+    t = time.time() - seconds_ago
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t % 1 * 1e9):09d}Z"
+
+
+def strip(columns=200, **state):
+    state.setdefault("label", "Terminal")
+    return plain(summary.render(summary.segments(state, time.time()), columns))
+
+
+ZSH = {"pid": 10, "name": "zsh", "argv0": "-zsh", "cwd": "/home/u/src/app"}
+
+
+class Naming(unittest.TestCase):
+    def test_programs_are_named_from_rex_process_details(self):
+        cases = [
+            ({"name": ".claude-wrapped", "argv0": "claude"}, "claude"),
+            ({"name": ".man-wrapped", "argv0": "/etc/profiles/per-user/u/bin/man"}, "man"),
+            ({"name": "yazi", "argv0": "/nix/store/x-yazi-26.9.1/bin/yazi"}, "yazi"),
+            ({"name": "coreutils", "argv0": "sleep"}, "sleep"),
+            ({"name": "zsh", "argv0": "-zsh"}, None),
+            ({"name": "bash", "argv0": "/nix/store/x-bash/bin/sh"}, None),
+            ({"name": "python3.14", "argv0": "python3"}, "python"),
+            ({"name": "node", "argv0": "node", "script": "/p/app/server.js"}, "node server.js"),
+            ({"name": "node", "argv0": "node", "script": "/p/app/src/index.js"}, "node src/index.js"),
+            ({"name": "node", "argv0": "node", "script": "/p/node_modules/.bin/vite"}, "vite"),
+            ({"name": "node", "argv0": "node",
+              "script": "/nix/store/h-pnpm/lib/node_modules/pnpm/bin/pnpm.cjs"}, "pnpm"),
+            ({"name": "bash", "argv0": "bash", "script": "/nix/store/h-picker/bin/session-picker"},
+             "session-picker"),
+            # A process title, as npm sets, is cut to its leading words.
+            ({"name": "node", "argv0": "npm run dev"}, "npm run dev"),
+            ({"name": "node", "argv0": "npm run deploy --token=secret"}, "npm run deploy"),
+        ]
+        for fg, expected in cases:
+            with self.subTest(fg=fg):
+                self.assertEqual(summary.program(fg), expected)
+
+    def test_leading_words_leave_out_what_can_hold_secrets(self):
+        cases = [("npm run dev", "npm run dev"), ("cargo test --release", "cargo test"),
+                 ("FOO=bar npm test", "npm test"), ("ssh thom@box", "ssh"),
+                 ("curl https://x.example/y", "curl"), ("./scripts/up.sh --yes", "up.sh"),
+                 ("docker compose up -d extra", "docker compose up")]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(summary.leading(text), expected)
+
+    def test_a_shells_report_names_and_times_the_command_it_runs(self):
+        npm = {"pid": 11, "name": "node", "argv0": "npm run dev", "cwd": ZSH["cwd"]}
+        records = [{"id": "command", "state": "working", "app": "pnpm", "title": "pnpm dev",
+                    "updated_at": stamp(125), "owner": {"pid": 10, "name": "zsh"}}]
+        line = strip(process={"foreground": npm, "ancestors": [ZSH], "home": "/home/u"},
+                     report={"records": records})
+        self.assertTrue(line.startswith("  pnpm dev  "), line)
+        self.assertIn("2m", line)
+        self.assertIn("~/src/app", line)
+
+    def test_an_idle_shell_shows_its_label_and_last_command(self):
+        records = [{"id": "command", "state": "error", "title": "npm test", "msg": "exit 1",
+                    "updated_at": stamp(3), "owner": {"pid": 10, "name": "zsh"}}]
+        line = strip(label="Terminal 2", process={"foreground": ZSH, "child": ZSH},
+                     report={"records": records})
+        self.assertTrue(line.startswith("  Terminal 2  ✗ error  npm test: exit 1"), line)
+
+    def test_a_programs_own_report_is_its_status(self):
+        claude = {"pid": 20, "name": ".claude-wrapped", "argv0": "claude", "cwd": "/w"}
+        records = [{"state": "blocked", "kind": "permission", "app": "claude-code",
+                    "updated_at": stamp(1), "owner": {"pid": 20, "name": ".claude-wrapped"}}]
+        report = {"records": records, "alerts": {"status": True},
+                  "title": {"title": "Summary row", "owner": {"pid": 20}}}
+        line = summary.render(summary.segments({"label": "Claude", "process": {"foreground": claude},
+                                                "report": report}, time.time()), 200,
+                              summary.alert_color(report["alerts"], records[0]))
+        self.assertTrue(plain(line).startswith("● claude  ▲ needs permission  Summary row  /w"), plain(line))
+        self.assertTrue(line.startswith(f"\x1b[{summary.RED}m●"), "a waiting program's alert is red")
+
+    def test_unseen_alerts_show_their_text(self):
+        line = strip(process={"foreground": ZSH},
+                     report={"alerts": {"notification": {"title": "", "body": "Build finished"}}})
+        self.assertIn("Build finished", line)
+        self.assertIn("bell", strip(process={"foreground": ZSH}, report={"alerts": {"bell": True}}))
+
+    def test_titles_that_repeat_the_program_or_directory_are_left_out(self):
+        yazi = {"pid": 30, "name": "yazi", "argv0": "yazi", "cwd": "/w/sub"}
+        line = strip(process={"foreground": yazi},
+                     report={"title": {"title": "Yazi: sub", "owner": {"pid": 30}}})
+        self.assertNotIn("Yazi: sub", line)
+
+    def test_ports_and_progress(self):
+        line = strip(process={"foreground": ZSH},
+                     report={"ports": [{"port": 5173}, {"port": 5173}, {"port": 24678}],
+                             "progress": {"state": "set", "progress": 42}})
+        self.assertIn(":5173 :24678", line)
+        self.assertIn("42%", line)
+
+
+class Git(unittest.TestCase):
+    STATUS = ("# branch.oid abcdef1234\n# branch.head main\n# branch.upstream origin/main\n"
+              "# branch.ab +2 -1\n# stash 3\n1 M. N... 1 1 1 a b staged\n1 .M N... 1 1 1 a b modified\n"
+              "1 MM N... 1 1 1 a b both\nu UU N... 1 1 1 1 a b c conflict\n? new\n? newer\n")
+
+    def test_status_is_counted_by_kind(self):
+        self.assertEqual(summary.parse_git(self.STATUS),
+                         {"branch": "main", "oid": "abcdef1", "ahead": 2, "behind": 1, "staged": 2,
+                          "modified": 2, "untracked": 2, "conflicts": 1, "stash": 3})
+
+    def test_segment_shortens_to_the_branch(self):
+        info = summary.parse_git(self.STATUS) | {"operation": "rebase"}
+        full, short = (plain("".join(text for text, _ in v)) for v in summary.git_segment(info))
+        self.assertEqual(full, f"{summary.BRANCH} main rebase ⇡2 ⇣1 =1 +2 !2 ?2 $3")
+        self.assertEqual(short, f"{summary.BRANCH} main rebase")
+        detached = summary.parse_git("# branch.oid 0123456789\n# branch.head (detached)\n")
+        self.assertEqual(summary.git_segment(detached | {"operation": None})[0][0][0], f"{summary.BRANCH} @0123456")
+
+    def test_reads_a_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", "--initial-branch=trunk", tmp], check=True)
+            Path(tmp, "file").write_text("x\n")
+            info = summary.git_read(tmp)
+            self.assertEqual((info["branch"], info["untracked"], info["operation"]), ("trunk", 1, None))
+
+
+class Layout(unittest.TestCase):
+    def test_narrow_strips_shorten_then_drop_the_least_important(self):
+        state = {"label": "Terminal", "process": {"foreground": ZSH, "home": "/home/u"},
+                 "git": {"branch": "main", "oid": None, "ahead": 1, "behind": 0, "staged": 0, "modified": 3,
+                         "untracked": 0, "conflicts": 0, "stash": 0, "operation": None}}
+        wide = strip(**state)
+        self.assertEqual(wide, f"  Terminal  ~/src/app  {summary.BRANCH} main ⇡1 !3")
+        for columns in range(8, len(wide) + 2):
+            with self.subTest(columns=columns):
+                line = strip(columns, **state)
+                self.assertLessEqual(summary.width(line), columns - 1)
+                self.assertTrue(line.startswith("  Term"), line)
+        self.assertEqual(strip(24, **state), f"  Terminal  {summary.BRANCH} main")
+
+    def test_less_important_segments_go_before_more_important_ones_shorten(self):
+        claude = {"pid": 20, "name": "claude", "argv0": "claude", "cwd": "/home/u/src/app"}
+        report = {"records": [{"state": "blocked", "kind": "permission", "owner": {"pid": 20}}],
+                  "title": {"title": "A long conversation title", "owner": {"pid": 20}}}
+        process = {"foreground": claude, "home": "/home/u"}
+        self.assertEqual(strip(66, label="Claude", process=process, report=report),
+                         "  claude  ▲ needs permission  A long conversation title  ~/s/app")
+        # The directory and then the title go before the status shortens.
+        self.assertEqual(strip(44, label="Claude", process=process, report=report),
+                         "  claude  ▲ needs permission")
+
+    def test_directory_paths_shorten_fish_style(self):
+        self.assertEqual(summary.short_path("/home/u/src/github.com/me/.dotfiles", "/home/u"),
+                         ["~/src/github.com/me/.dotfiles", "~/s/g/m/.dotfiles", "…/.dotfiles"])
+
+
+class Directory(unittest.TestCase):
+    def test_counts_visible_entries_and_sizes_everything(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ["a", "b", ".hidden"]:
+                Path(tmp, name).mkdir()
+            Path(tmp, "a", "big").write_bytes(b"x" * 100_000)
+            Path(tmp, "file").write_text("x")
+            self.assertEqual(summary.entries(tmp), (2, 1))
+            used, complete = summary.disk_usage(tmp, time.monotonic() + 5)
+            self.assertTrue(complete)
+            self.assertGreaterEqual(used, 100_000)
+            self.assertFalse(summary.disk_usage(tmp, time.monotonic() - 1)[1], "out of time is partial")
+
+    def test_measures_in_a_thread_and_follows_a_move(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp, "first"), Path(tmp, "second")
+            first.mkdir()
+            second.mkdir()
+            Path(second, "one").write_text("1")
+            read, wake = os.pipe()
+            directory = summary.Directory(wake)
+            directory.refresh(str(first))
+            directory.refresh(str(second))  # Moved while the first is measured.
+            os.read(read, 1)
+            deadline = time.monotonic() + 5
+            while directory.busy and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertEqual((directory.path, directory.measure["files"]), (str(second), 1))
+            self.assertEqual(plain(summary.directory_segment(directory.measure)[0][0][0])[:15],
+                             "0 dirs, 1 file,")
+
+
+class ZshHook(unittest.TestCase):
+    def run_zsh(self, script, block="block:test"):
+        env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/tmp")}
+        if block:
+            env["REX_BLOCK"] = block
+        return subprocess.run(["zsh", "-f", "-c", f"source {ZSH_HOOK}\n{script}"], env=env,
+                              capture_output=True, text=True, check=True).stdout
+
+    def reports(self, out):
+        result = []
+        for body in re.findall(r"\x1b\]7501;(.*?)\x1b\\", out):
+            fields = dict(field.split("=", 1) for field in body.split(":"))
+            for key in ("title", "msg"):
+                if key in fields:
+                    fields[key] = base64.b64decode(fields[key]).decode()
+            result.append(fields)
+        return result
+
+    def test_reports_a_failure_with_its_leading_words(self):
+        out = self.run_zsh('_rex_command_preexec "FOO=1 npm test --watch"; false; _rex_command_precmd')
+        self.assertEqual(self.reports(out), [
+            {"state": "working", "app": "npm", "id": "command", "title": "npm test"},
+            {"state": "error", "app": "npm", "id": "command", "title": "npm test", "msg": "exit 1"}])
+
+    def test_long_runs_finish_quick_ones_and_interrupts_clear(self):
+        out = self.run_zsh('_rex_command_preexec make; _rex_command_started=$((EPOCHSECONDS - 12)); '
+                           'true; _rex_command_precmd\n'
+                           '_rex_command_preexec ls; true; _rex_command_precmd\n'
+                           '_rex_command_preexec "sleep 9"; (exit 130); _rex_command_precmd')
+        self.assertEqual([r["state"] for r in self.reports(out)],
+                         ["working", "done", "working", "clear", "working", "clear"])
+
+    def test_inactive_outside_rex(self):
+        self.assertEqual(self.run_zsh('print -r ${+functions[_rex_command_preexec]}', block=None), "0\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,7 +16,8 @@ and `yoloixos`, a restricted agent sandbox. Rex is the development workspace.
 - `home/rex.nix` — Rex service, workspace helpers, Windows loader and settings
   installation, and configuration reloads on activation.
 - `config/rex/` — native workspace actions, bindings, Windows forwarding loader,
-  Windows app settings, and collapsed-tool summaries.
+  Windows app settings, collapsed-tool summaries, and the zsh hook that
+  reports each command's status to them.
 - `config/` — shell prompt, editor/tool settings, and Windows configuration.
 - `scripts/` — shell applications packaged with `writeShellApplication`.
 - `tests/` — Rex maintenance, picker, live workspace, and agent policy checks.
@@ -81,8 +82,8 @@ use `nix shell nixpkgs#nodejs_22`.
 
 ## Verification
 
-- `nix build .#checks.x86_64-linux.rex-scripts` runs isolated maintenance and
-  project-picker tests.
+- `nix build .#checks.x86_64-linux.rex-scripts` runs isolated maintenance,
+  project-picker and summary-strip tests.
 - `python3 tests/rex-workspace.py` exercises the running Rex server using
   disposable sessions, preserving existing workspaces. Its Git-refresh checks
   need the Windows Rex app connected.

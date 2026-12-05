@@ -3,6 +3,7 @@
 
 Run: python3 tests/rex-workspace.py
 """
+import base64
 import json
 import os
 import re
@@ -237,9 +238,10 @@ class Workspace(unittest.TestCase):
                             "collapsed content should be replaced by a summary")
         self.assertNotEqual(placed["Terminal"], self.ids["Terminal"])
         for label in ["Yazi", "Terminal"]:
+            # The probe programs are named python.
             wait_for(lambda: screen(self.sid, placed[label]),
-                     lambda content: label in content and self.repo.name in content,
-                     f"{label} summary never displayed its directory")
+                     lambda content: "python" in content and self.repo.name in content,
+                     f"{label} summary never displayed its program and directory")
         self.action("code_tool_yazi", "Git")
         self.assertEqual(self.placed()["Yazi"], self.ids["Yazi"])
         self.assert_alive()
@@ -546,12 +548,12 @@ return queued
         self.action("code_tool_git", "Git")
         bid = self.placed()["Yazi"]
         content = wait_for(lambda: screen(self.sid, bid, trim=True),
-                           lambda c: "summary-test" in c and "1 changed" in c,
+                           lambda c: "summary-test" in c and "?1" in c,
                            "missing Git summary")
         self.assertEqual(len([line for line in content.splitlines() if line.strip()]), 1)
         (self.repo / "another.txt").write_text("also untracked\n")
         # Git is re-read every five seconds while the summary shows.
-        wait_for(lambda: screen(self.sid, bid, trim=True), lambda c: "2 changed" in c,
+        wait_for(lambda: screen(self.sid, bid, trim=True), lambda c: "?2" in c,
                  "Git summary did not refresh", tries=80)
 
     def test_hidden_summary_does_no_periodic_work(self):
@@ -695,12 +697,13 @@ return queued
                 self.assert_alive()
 
     # Summary strips keep one Rex connection each and share Git reads: keys
-    # and background tabs must not make them start processes.
+    # and background tabs must not make them start processes. The probes'
+    # strips name them python, and show the repository's directory.
     def summaries_shown(self, *expected):
         placed = self.placed()
         for label in ["Yazi", "Terminal"]:
             wait_for(lambda: screen(self.sid, placed[label], trim=True),
-                     lambda c: label in c and all(text in c for text in expected),
+                     lambda c: "python" in c and "repo" in c and all(text in c for text in expected),
                      f"{label} summary never showed {expected}")
         return placed
 
@@ -725,7 +728,7 @@ return queued
         subprocess.run(["git", "-C", str(self.repo), "config", "core.fsmonitor", str(hook)], check=True)
         # Git may consult the hook more than once for each status.
         subprocess.run(["git", "--no-optional-locks", "-C", str(self.repo), "status",
-                        "--porcelain=v1", "--branch"], check=True, capture_output=True)
+                        "--porcelain=v2", "--branch", "--show-stash"], check=True, capture_output=True)
         per_status = len(log.read_text().splitlines())
         if not per_status:
             self.skipTest("git status does not consult core.fsmonitor")
@@ -786,7 +789,7 @@ return queued
     def test_strips_showing_one_repository_share_git_reads(self):
         runs = self.git_status_runs()
         self.action("code_tool_git", "Git")
-        self.summaries_shown("1 changed")
+        self.summaries_shown("?1")
         start = runs()
         time.sleep(10.5)
         # Refreshing separately, two strips would read four or five times.
@@ -795,7 +798,7 @@ return queued
     def test_summary_in_background_tab_reads_git_only_once_shown(self):
         runs = self.git_status_runs()
         self.action("code_tool_git", "Git")
-        strip = self.summaries_shown("1 changed")["Yazi"]
+        strip = self.summaries_shown("?1")["Yazi"]
         tab = self.window()["window_id"]
         api("session.new_window", session_id=self.sid, layout=pane("Elsewhere"))
         time.sleep(.5)
@@ -804,8 +807,61 @@ return queued
         self.assertEqual(runs(), start, "a summary in a background tab must not poll Git")
         (self.repo / "another.txt").write_text("also untracked\n")
         api("session.focus_window", session_id=self.sid, window_id=tab)
-        wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "2 changed" in c,
+        wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "?2" in c,
                  "returning to the tab did not refresh Git", tries=15)
+
+    # What tools report reaches their strips: a shell's own tool, added beside
+    # the probes, runs each case. Writing to it while it is collapsed is typing
+    # into a hidden terminal.
+    def collapsed_shell(self):
+        """A zsh tool, collapsed to its strip: its live block and its strip."""
+        self.action("code_tool_git", "Git")
+        added = self.action("workspace_new_pane", "Git")
+        self.action("workspace_focus", "Terminal 2", direction="up")
+        strip = self.placed()["Terminal 2"]
+        wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "Terminal 2" in c,
+                 "the shell's strip never showed")
+        return added["block_id"], strip
+
+    def type_into(self, bid, text):
+        api("com.superlogical.terminal.write", session_id=self.sid, block_id=bid, args={"data": text})
+
+    def test_strip_alerts_wait_until_the_tool_is_seen(self):
+        live, strip = self.collapsed_shell()
+        # A shell reports the command it starts, as config/rex/command-status.zsh does.
+        title = base64.b64encode(b"fake job").decode()
+        self.type_into(live, r"printf '\033]9;Build finished\a\033]7501;state=working:app=job:id=command:"
+                             f"title={title}" r"\033\\'; sleep 60" "\r")
+        wait_for(lambda: screen(self.sid, strip, trim=True),
+                 lambda c: "fake job" in c and "Build finished" in c,
+                 "the strip never named the command or showed its notification")
+        # Expanding the tool shows it, which clears its alerts.
+        self.action("workspace_focus", "Git", direction="down")
+        self.assertEqual(self.placed()["Terminal 2"], live)
+        time.sleep(.5)
+        self.action("workspace_focus", "Terminal 2", direction="up")
+        wait_for(lambda: screen(self.sid, strip, trim=True),
+                 lambda c: "fake job" in c and "Build finished" not in c,
+                 "seeing the tool did not clear its alert")
+
+    def test_strip_shows_a_programs_own_status(self):
+        live, strip = self.collapsed_shell()
+        agent = Path(self.tmp.name) / "agent.py"
+        agent.write_text("import sys, time\n"
+                         r"sys.stdout.write('\x1b]7501;state=blocked:kind=permission:app=agent\x1b\\')" "\n"
+                         "sys.stdout.flush()\ntime.sleep(60)\n")
+        self.type_into(live, f"python3 {agent}\r")
+        wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "needs permission" in c,
+                 "the strip never showed the program's status")
+
+    def test_file_manager_strip_counts_its_directory(self):
+        (self.repo / "folder").mkdir()
+        (self.repo / "file.txt").write_text("x\n")
+        live, strip = self.collapsed_shell()
+        self.type_into(live, "yazi\r")
+        wait_for(lambda: screen(self.sid, strip, trim=True),
+                 lambda c: "yazi" in c and "1 dir, 1 file," in c,
+                 "the file manager's strip never counted its directory")
 
     def test_summary_in_background_tab_ignores_keys(self):
         self.action("code_tool_git", "Git")
@@ -832,13 +888,13 @@ return queued
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
         (self.repo / "changed.txt").write_text("untracked\n")
         self.action("code_tool_git", "Git")
-        strip = self.summaries_shown("1 changed")["Yazi"]
+        strip = self.summaries_shown("?1")["Yazi"]
         api("session.zoom_block", session_id=self.sid, block_id=self.ids["Claude"], zoom=True)
         (self.repo / "another.txt").write_text("also untracked\n")
         # Past GIT_FRESH, so the strip cannot reuse a read from before the zoom.
         time.sleep(1.5)
         api("session.zoom_block", session_id=self.sid, block_id=self.ids["Claude"], zoom=False)
-        wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "2 changed" in c,
+        wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "?2" in c,
                  "unzooming did not refresh Git", tries=15)
 
 

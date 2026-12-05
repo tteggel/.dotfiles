@@ -27,6 +27,12 @@ in {
 
   programs.rex.config = ../config/rex/init.lua;
 
+  # Commands typed in zsh report themselves to Rex, so collapsed tool strips
+  # can name, time and flag them without knowing each program.
+  programs.zsh.initContent = ''
+    source ${../config/rex/command-status.zsh}
+  '';
+
   home.packages = [
     (pkgs.writeShellApplication {
       name = "session-picker";

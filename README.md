@@ -183,11 +183,25 @@ and paste retain Rex's native Windows behavior outside lock.
   focused terminal's directory: Claude above Codex on the left, and Git, Yazi
   and a terminal on the right. Work directories use Cursor instead of Codex,
   using the model in `config/rex/init.lua` and the work login. Git starts
-  expanded; the other tools collapse to one-line summary strips showing the
-  tool, directory, Git branch and change count, and foreground program. A strip
-  redraws when its tool's directory or program changes. While it is in the
-  active tab and the Rex app is attached, it re-reads Git status every five
-  seconds, and strips showing one repository share each read
+  expanded; the other tools collapse to one-line summary strips. A strip names
+  its tool's program by what reports it rather than by knowing each program:
+  in zsh, `config/rex/command-status.zsh` reports each command's leading words
+  (up to the first flag, leaving out assignments, URLs and addresses) as OSC
+  7501 program status, and the strip times it; when the command fails, or
+  succeeds after ten seconds or more, the report says so. Other programs are
+  named from Rex's process details, such as an interpreter's script. Programs'
+  own reports show too: OSC 7501 status (Claude Code working or waiting for
+  permission), OSC 9;4 progress, desktop notifications and bells, listening
+  ports, and a title that says more than the program and directory. A `●`
+  marks alerts (a notification, a bell, or a status that waits, fails or ends
+  work) that arrived while nobody could see the tool, until it is next seen
+  with the app attached. Each strip also shows the directory and Git: branch,
+  upstream distance, changes by kind, stashes and any rebase or merge; a file
+  manager's strip counts the directory's entries and its disk usage, measured
+  in a thread for at most half a second. A strip redraws when its tool's
+  directory, program or reports change. While it is in the active tab and the
+  Rex app is attached, it re-reads Git status and the directory every five
+  seconds, and strips showing one repository share each Git read
   (`$XDG_RUNTIME_DIR/rex-summary/`). Each strip keeps one `rex do` connection
   for events and queries, so focus keys and background tabs start no
   processes. The original terminals keep running off-layout.
@@ -248,9 +262,11 @@ the same IDs after a server restart, so their state carries over.
 
 ### Tests
 
-`nix build .#checks.x86_64-linux.rex-scripts` runs the update/restart and
-project-picker suites (`tests/rex-maintenance.py`, `tests/rex-picker.py`) in the
-build sandbox, with isolated host commands and local Git repositories.
+`nix build .#checks.x86_64-linux.rex-scripts` runs the update/restart,
+project-picker and summary-strip suites (`tests/rex-maintenance.py`,
+`tests/rex-picker.py`, `tests/rex-summary.py`) in the build sandbox, with
+isolated host commands and local Git repositories. The summary suite covers
+naming, Git parsing, reports, layout, directory measures and the zsh hook.
 `python3 tests/rex-workspace.py` checks layouts, summaries, navigation, help, and
 closing against the running WSL Rex server. It uses disposable sessions and
 preserves the existing workspace. The Git-refresh checks expect the Windows Rex
