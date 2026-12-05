@@ -145,6 +145,12 @@ service and workspace helpers. Home Manager installs
 palette and shortcuts from its local Windows server, even when viewing a WSL
 session, so Home Manager also installs a Windows loader at `%AppData%\rex\init.lua`
 that registers the same shortcuts and forwards the custom actions to WSL.
+The Windows app's settings come from `config/rex/windows-config.ini`, installed
+as `%LocalAppData%\Superlogical\Rex\config.ini`; every switch overwrites changes
+made in the app's Settings screen, so copy any you want to keep into the repo.
+They turn on automatic installs on the snapshot channel, the one the flake pins
+for WSL. The Windows app updates itself and the WSL server moves only with
+**Update system**, so their versions can still differ.
 `rex config check` validates the WSL config. Every rebuild or update reloads
 both servers and the Windows app's shortcuts. For edits outside a rebuild, run
 `bash scripts/reload-rex.sh` after installing the configs. The Windows server

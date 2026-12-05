@@ -47,13 +47,18 @@ in {
 
   # The Windows preview reads its palette from its local Rex server. Its Lua
   # loader forwards the shared workspace actions to the active WSL host.
+  # config.ini, the Windows app's settings, is owned here too: each switch
+  # overwrites changes made in the app's Settings screen.
   home.activation.rexWindows = lib.hm.dag.entryAfter ["writeBoundary"] ''
     for user_dir in /mnt/c/Users/*; do
-      [ -d "$user_dir/AppData/Local/Superlogical/Rex" ] || continue
+      rex_dir="$user_dir/AppData/Local/Superlogical/Rex"
+      [ -d "$rex_dir" ] || continue
       [ -w "$user_dir/AppData/Roaming" ] || continue
       install -D -m 0644 ${pkgs.replaceVars ../config/rex/windows.lua {
         workspace = builtins.readFile ../config/rex/init.lua;
       }} "$user_dir/AppData/Roaming/rex/init.lua"
+      [ -w "$rex_dir" ] || continue
+      install -m 0644 ${../config/rex/windows-config.ini} "$rex_dir/config.ini"
     done
   '';
 

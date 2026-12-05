@@ -13,10 +13,10 @@ and `yoloixos`, a restricted agent sandbox. Rex is the development workspace.
 - `home/home.nix`, `home/agent.nix` — personal and sandbox user environments,
   both built on `home/base.nix` (shell, Git, Nix, CLI tools) and
   `home/agents.nix` (coding agents, skills, MCP and their settings).
-- `home/rex.nix` — Rex service, workspace helpers, Windows loader installation,
-  and configuration reloads on activation.
+- `home/rex.nix` — Rex service, workspace helpers, Windows loader and settings
+  installation, and configuration reloads on activation.
 - `config/rex/` — native workspace actions, bindings, Windows forwarding loader,
-  and collapsed-tool summaries.
+  Windows app settings, and collapsed-tool summaries.
 - `config/` — shell prompt, editor/tool settings, and Windows configuration.
 - `scripts/` — shell applications packaged with `writeShellApplication`.
 - `tests/` — Rex maintenance, picker, live workspace, and agent policy checks.
