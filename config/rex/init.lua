@@ -532,16 +532,20 @@ local function largest(heights, except)
   return result
 end
 
--- Where focus enters accordion `id` is in from outside it: the member last
--- left if it is still open, otherwise the largest. Rex itself would pick the
--- nearest pane, often a one-row strip at the column's end.
+-- Where focus enters an accordion from outside it, given its `members` and
+-- their `heights`: the member last left if it is still open, otherwise the
+-- largest. Rex itself would pick the nearest pane, often a one-row strip at
+-- the column's end.
+local function entry_index(w, members, heights)
+  for i, member in ipairs(members) do
+    if w.ws.members[member.id].selected and not is_collapsed(heights[i]) then return i end
+  end
+  return largest(heights)
+end
+
 local function entry_member(w, id)
   local a = accordion(w, id)
-  if not a then return nil end
-  for i, member in ipairs(a.members) do
-    if w.ws.members[member.id].selected and not is_collapsed(a.heights[i]) then return member.id end
-  end
-  return a.members[largest(a.heights)].id
+  return a and a.members[entry_index(w, a.members, a.heights)].id
 end
 
 -- Focus logical member `target`, first giving it the largest member's space
@@ -729,7 +733,7 @@ action{
         end
         -- A strip, or a member sharing the accordion with other open ones,
         -- trades height with them. A member open alone already has the
-        -- accordion's height, so it moves the column's side, like any pane.
+        -- accordion's height, so it resizes the accordion, like any pane.
         if open > 1 or is_collapsed(heights[selected]) then
           if args.grow then
             local remaining = math.min(resize_step,
@@ -749,7 +753,26 @@ action{
           return set_heights(w, a, heights)
         end
       end
-      -- A member moves its column's side, never a divider inside the column.
+      -- An accordion trades height with the next pane in its column, or the
+      -- one above at the bottom. Beside another accordion, that one's largest
+      -- member gives or takes it, so its strips stay strips. Rex's own
+      -- dividers cannot do this: none need lie between two accordions.
+      local col = a and a.col
+      local beside = col and (a.last < #col.children and a.last + 1 or a.first - 1)
+      if beside and beside >= 1 then
+        local sizes, me, giver = {}, a.first + a.index - 1, beside
+        for i, child in ipairs(col.children) do sizes[i] = child.rect[4] end
+        local next_to = col.children[beside]
+        local other = next_to.id and w.ws.members[next_to.id] and accordion(w, next_to.id)
+        if other then giver = other.first + largest(other.heights) - 1 end
+        local floor, step = min_ratio * col.rect[4], resize_step * col.rect[4]
+        local delta = args.grow and math.max(0, math.min(step, sizes[giver] - floor))
+          or -math.max(0, math.min(step, sizes[me] - floor))
+        sizes[me], sizes[giver] = sizes[me] + delta, sizes[giver] - delta
+        return set_sizes(w, col, sizes)
+      end
+      -- An accordion filling its column moves the column's side, never a
+      -- divider inside the column.
       for _, parent in ipairs(enclosing_splits(w.window, w.ws, focused)) do
         if not a or parent.split.direction == "horizontal" then
           return nudge(ctx, parent.split, (args.grow and resize_step or -resize_step)
@@ -819,18 +842,34 @@ action{
       local id, ws = w.id, w.ws
       local member = ws.members[id]
       local focused = logical_id(ws, w.window.focused_block_id) == id
-      -- A member staying in the closed member's accordion, to find it again.
+      -- A closed member's height goes to the member focus enters next: one
+      -- still open, or else the one above it (below, at the top). The rest of
+      -- its column keeps their heights. Rex alone would give it to the closed
+      -- block's sibling in its split tree, which may hold several members.
       local a = member and accordion(w, id)
-      local other = a and (a.members[a.index - 1] or a.members[a.index + 1])
+      local heir, sizes
+      if a and #a.members > 1 then
+        table.remove(a.members, a.index)
+        local height = table.remove(a.heights, a.index)
+        local k = entry_index(w, a.members, a.heights)
+        if is_collapsed(a.heights[k]) then k = math.max(a.index - 1, 1) end
+        heir, sizes = a.members[k].id, {}
+        for _, child in ipairs(a.col.children) do
+          if child.id ~= id then
+            sizes[#sizes + 1] = child.rect[4] + (child.id == heir and height or 0)
+          end
+        end
+      end
       checked(rex.call("block.close", { session_id = ctx.session_id, block_id = id }))
       if member and member.summary_id then close_block(w, member.summary_id) end
       ws.members[id], w.dirty = nil, true
-      -- The block beside a closed member takes its space. Show the program of
-      -- a strip that grows now, not at the next key, and keep focus in the column.
+      -- Show the program of a strip that grows now, not at the next key, and
+      -- keep focus in the accordion.
       if member and refresh(w) then
+        local left = heir and accordion(w, heir)
+        if left and set_sizes(w, left.col, sizes) then refresh(w) end
         sync_summaries(w)
-        local next_member = focused and other and entry_member(w, other.id)
-        if next_member then focus_visible(w, next_member) end
+        if focused and heir then focus_visible(w, heir) end
       end
     end)
   end,
@@ -1555,7 +1594,7 @@ local bindings = {
 local help_notes = {
   "Collapsed tools show directory and Git summaries; their programs keep running.",
   "Growing a strip opens a split; moving focus keeps other open splits.",
-  "A tool open alone grows / shrinks the tool column's width.",
+  "A tool open alone resizes its accordion, or the width of a column it fills.",
   "New panes opened from the tools join them, below the focused tool.",
   "Slurp and barf use paredit's keys: ) and ( slurp, } and { barf.",
   "Split and join act on accordions sharing a column; join prefers the one above.",

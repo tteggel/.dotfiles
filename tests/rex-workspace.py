@@ -475,6 +475,52 @@ return true
                          "Git's program, not its stretched summary, takes the space back")
         self.assert_alive()
 
+    def test_closing_an_open_member_opens_one_other(self):
+        # Rex gives a closed block's space to its sibling in the split tree,
+        # here the Yazi and Terminal pair, which would both open halfway.
+        self.action("code_tool_git", "Git")
+        self.action("workspace_close", "Git")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Yazi* Terminal))")
+        self.assertEqual(self.heights("Yazi", "Terminal"), [.985, .015])
+        self.assertEqual(self.window()["focused_block_id"], self.ids["Yazi"])
+        self.assertEqual(self.placed()["Yazi"], self.ids["Yazi"])
+
+    def test_closing_a_member_keeps_the_rest_of_its_column(self):
+        self.action("code_tool_git", "Git")
+        self.action("workspace_barf", "Git")
+        self.action("workspace_close", "Git")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Yazi*) Terminal))")
+        self.assertEqual(self.heights("Yazi", "Terminal"), [.5, .5])
+
+    def test_a_wrapped_pane_resizes_as_it_did(self):
+        self.action("workspace_resize", "Claude", grow=True)
+        plain = self.heights("Claude", "Codex")
+        self.action("workspace_resize", "Claude", grow=False)
+        self.action("workspace_wrap", "Claude")
+        self.action("workspace_resize", "Claude", grow=True)
+        self.assertEqual(self.heights("Claude", "Codex"), plain)
+        self.assertAlmostEqual(self.rects()[self.ids["Claude"]][2], .55)
+
+    def test_an_accordion_sharing_a_column_resizes_against_its_neighbour(self):
+        self.action("code_tool_git", "Git")
+        self.action("workspace_barf", "Git")
+        self.action("workspace_resize", "Git", grow=True)
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.535, .015, .45])
+        self.assertAlmostEqual(self.rects()[self.ids["Git"]][2], .45, msg="the column keeps its width")
+        self.assert_round_trip("workspace_resize", "Git", {"grow": False}, {"grow": True})
+        self.assert_alive()
+
+    def test_split_accordions_resize_against_each_other(self):
+        # Beside another accordion, its largest member gives or takes the space.
+        self.action("code_tool_yazi", "Git")
+        self.action("workspace_split", "Yazi")
+        self.action("workspace_resize", "Git", grow=True)
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.5425, .4425, .015])
+        self.action("workspace_resize", "Yazi", grow=True)
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.4925, .4925, .015])
+        self.assertAlmostEqual(self.rects()[self.ids["Git"]][2], .45, msg="the column keeps its width")
+        self.assert_alive()
+
     def test_new_pane_elsewhere_splits_as_usual(self):
         self.action("code_tool_git", "Git")
         before = self.fingerprint()

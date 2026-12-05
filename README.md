@@ -197,11 +197,14 @@ and paste retain Rex's native Windows behavior outside lock.
   from the left returns to the tool last left while it is still open, otherwise
   the expanded one, rather than Rex's nearest strip. Growing a strip turns it into
   a normal split, and shrinking it back restores its summary. A tool open alone
-  already has the column's height, so growing or shrinking it widens or narrows
-  the tool column. A new pane (Ctrl+Shift+N) opened from a tool joins the tools
-  as a terminal below it, numbered from Terminal 2, and takes the largest tool's
-  space; closing it hands the space back. Elsewhere Ctrl+Shift+N splits the
-  focused pane as Rex does.
+  already has its accordion's height, so it resizes the whole accordion like a
+  pane: against the next pane in its column (whose largest member gives way, if
+  that is an accordion too), or by widening or narrowing a column it fills.
+  Closing an open tool gives its space to one other: the tool still open, or
+  else the one above it. A new pane (Ctrl+Shift+N) opened from a tool joins the
+  tools as a terminal below it, numbered from Terminal 2, and takes the largest
+  tool's space; closing it hands the space back. Elsewhere Ctrl+Shift+N splits
+  the focused pane as Rex does.
 - Accordions are edited like paredit lists. Slurp (Ctrl+Alt+Shift+0, 9, comma,
   period) pulls the pane below, above, left or right of the accordion in as a
   strip; barf (Ctrl+Alt+Shift+] and [) pushes the bottom or top member out
