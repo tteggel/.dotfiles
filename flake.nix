@@ -8,7 +8,10 @@
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
-    nixos-wsl.url = "github:nix-community/NixOS-WSL/main";
+    nixos-wsl = {
+      url = "github:nix-community/NixOS-WSL/main";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     home-manager = {
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -57,96 +60,44 @@
   outputs = {
     self,
     nixpkgs,
-    nixos-wsl,
     home-manager,
     ...
   } @ inputs: let
-    inherit (self) outputs;
+    pkgs = import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; };
+    # Every host imports nixos/common.nix, which adds NixOS-WSL and Home Manager.
+    host = module: nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      specialArgs = { inherit inputs; };
+      modules = [ module ];
+    };
+    # Standalone profiles for the user running the switch (--impure).
+    profile = module: home-manager.lib.homeManagerConfiguration {
+      inherit pkgs;
+      extraSpecialArgs = { inherit inputs; };
+      modules = [
+        module
+        {
+          home.username = builtins.getEnv "USER";
+          home.homeDirectory = builtins.getEnv "HOME";
+        }
+      ];
+    };
   in {
     checks.x86_64-linux.agent-permissions = import ./tests/agent-permissions.nix {
-      pkgs = import nixpkgs { system = "x86_64-linux"; config.allowUnfree = true; };
+      inherit pkgs;
       codex = inputs.llm-agents.packages.x86_64-linux.codex;
       managedFiles = self.nixosConfigurations.thixos.config.environment.etc;
     };
-    checks.x86_64-linux.rex-scripts = import ./tests/rex-scripts.nix {
-      pkgs = nixpkgs.legacyPackages.x86_64-linux;
-    };
+    checks.x86_64-linux.rex-scripts = import ./tests/rex-scripts.nix { inherit pkgs; };
 
     nixosConfigurations = {
-      thixos = nixpkgs.lib.nixosSystem {
-        specialArgs = {inherit inputs outputs;};
-        system = "x86_64-linux";
-        modules = [
-          nixos-wsl.nixosModules.default
-          home-manager.nixosModules.home-manager
-          ./nixos/configuration.nix
-          {
-            system.stateVersion = "25.05";
-            wsl.enable = true;
-            wsl.defaultUser = "thom";
-            wsl.interop.register = true;
-          }
-        ];
-      };
-      yoloixos = nixpkgs.lib.nixosSystem {
-        specialArgs = {inherit inputs outputs;};
-        system = "x86_64-linux";
-        modules = [
-          nixos-wsl.nixosModules.default
-          home-manager.nixosModules.home-manager
-          ./nixos/yoloixos.nix
-          {
-            system.stateVersion = "25.05";
-            wsl.enable = true;
-            wsl.defaultUser = "agent";
-          }
-        ];
-      };
-      seed = nixpkgs.lib.nixosSystem {
-        specialArgs = {inherit inputs outputs;};
-        system = "x86_64-linux";
-        modules = [
-          nixos-wsl.nixosModules.default
-          home-manager.nixosModules.home-manager
-          ./nixos/seed.nix
-          {
-            system.stateVersion = "25.05";
-            wsl.enable = true;
-            wsl.defaultUser = "seed";
-            wsl.interop.register = true;
-          }
-        ];
-      };
+      thixos = host ./nixos/configuration.nix;
+      yoloixos = host ./nixos/yoloixos.nix;
+      seed = host ./nixos/seed.nix;
     };
     homeConfigurations = {
-      "thom@nix" = home-manager.lib.homeManagerConfiguration {
-        pkgs = import nixpkgs {
-          system = "x86_64-linux";
-          config.allowUnfree = true;
-        };
-        extraSpecialArgs = { inherit inputs outputs; };
-        modules = [
-          ./home/home.nix
-          {
-            home.username = builtins.getEnv "USER";
-            home.homeDirectory = builtins.getEnv "HOME";
-          }
-        ];
-      };
-      "agent@nix" = home-manager.lib.homeManagerConfiguration {
-        pkgs = import nixpkgs {
-          system = "x86_64-linux";
-          config.allowUnfree = true;
-        };
-        extraSpecialArgs = { inherit inputs outputs; };
-        modules = [
-          ./home/agent.nix
-          {
-            home.username = builtins.getEnv "USER";
-            home.homeDirectory = builtins.getEnv "HOME";
-          }
-        ];
-      };
+      "thom@nix" = profile ./home/home.nix;
+      "agent@nix" = profile ./home/agent.nix;
     };
   };
 }

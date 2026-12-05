@@ -1,4 +1,4 @@
-{ lib }: let
+{ pkgs, lib, codex, extraInputs, mcp, agentDirenv }: let
   # Codex status line, mirroring scripts/claude-statusline.sh so both CLIs read
   # the same. Item vocabulary is codex 0.147.0's; `status_line` REPLACES the
   # default list rather than extending it, so run-state is listed explicitly to
@@ -38,17 +38,23 @@
   # itself (per-project trust_level entries, the tui.model_availability_nux
   # counters), so it has to stay writable. Keeping it out of the repo also keeps
   # the project paths it records out of a public repository.
-  configArgs = [
-    "-c 'model=${builtins.toJSON model}'"
-    "-c 'model_reasoning_effort=${builtins.toJSON reasoningEffort}'"
-    "-c 'plan_mode_reasoning_effort=${builtins.toJSON reasoningEffort}'"
+  overrides = [
+    "model=${builtins.toJSON model}"
+    "model_reasoning_effort=${builtins.toJSON reasoningEffort}"
+    "plan_mode_reasoning_effort=${builtins.toJSON reasoningEffort}"
     # Leave scrolling and mouse selection to Rex, which copies on release. Codex's fullscreen transcript captures selection and
     # requires an explicit copy instead.
-    "-c tui.fullscreen_transcript=false"
-    "-c 'tui.alternate_screen=\"never\"'"
-    "-c 'tui.status_line=[${lib.concatMapStringsSep "," builtins.toJSON statusLineItems}]'"
-    "-c model_auto_compact_token_limit=${toString autoCompactTokenLimit}"
+    "tui.fullscreen_transcript=false"
+    ''tui.alternate_screen="never"''
+    "tui.status_line=${builtins.toJSON statusLineItems}"
+    "model_auto_compact_token_limit=${toString autoCompactTokenLimit}"
   ];
 in {
-  inherit statusLineItems autoCompactTokenLimit model reasoningEffort configArgs;
+  # `extraInputs` go on the PATH of everything Codex runs (doc-skill tools).
+  wrapper = pkgs.writeShellApplication {
+    name = "codex";
+    # agentDirenv.bash first: Codex runs commands with the first bash on PATH.
+    runtimeInputs = [ agentDirenv.bash codex ] ++ extraInputs;
+    text = ''exec codex ${lib.escapeShellArgs (lib.concatMap (kv: [ "-c" kv ]) (mcp.codexConfig ++ overrides))} "$@"'';
+  };
 }

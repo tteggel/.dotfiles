@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
+# The shell runs this until ~/.init-yolo-completed exists (home/agent.nix).
 ppid=$(ps -p $$ -o ppid= | tr -d "[:space:]")
 pppid=$(ps -p "$ppid" -o ppid= | tr -d "[:space:]")
 pppbin=$(ps -p "$pppid" -o cmd= | tr -d "[:space:]")
 if [ "$pppbin" = '/bin/login-f' ]; then
   exit 1
-fi
-
-if [ -d "$HOME/.init-yolo-completed" ]; then
-  exit 0
 fi
 
 clear
@@ -38,7 +35,7 @@ fi
 
 echo ""
 # Generate the pre-filled PAT creation link
-"$HOME/src/github.com/tteggel/.dotfiles/scripts/gh-sandbox-token.sh" "$repo"
+gh-sandbox-token "$repo"
 echo ""
 
 printf "GitHub PAT: "
@@ -57,7 +54,7 @@ echo "$token" | gh auth login --with-token || {
   exit 1
 }
 
-# Persist the token to a secure file so zshrc can source it on every launch
+# Persist the token to a secure file so .bashrc can source it on every launch
 mkdir -p "$HOME/.config"
 echo "export GITHUB_TOKEN=\"$token\"" > "$HOME/.config/github-token.env"
 chmod 600 "$HOME/.config/github-token.env"

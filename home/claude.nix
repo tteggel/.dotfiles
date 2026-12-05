@@ -1,4 +1,4 @@
-{ pkgs, lib, claude-code, mcp, agentDirenv, agentPermissions, work }: let
+{ pkgs, lib, claude-code, extraInputs, mcp, agentDirenv, agentPermissions, work }: let
   # Claude Code runs on two logins, each in its own config directory: the
   # personal account everywhere except work repositories, the work account in
   # them (work-dir in home/work.nix). CLAUDE_CONFIG_DIR moves everything with
@@ -38,8 +38,6 @@
   caseArm = name: profile:
     ''${name}) export CLAUDE_CONFIG_DIR="$HOME/${profile.dir}"; state="$CLAUDE_CONFIG_DIR/.claude.json" ;;'';
 in {
-  inherit profiles;
-
   # `extraInputs` go on the PATH of everything Claude runs (doc-skill tools).
   #
   # `=` form is required: --mcp-config is variadic and would otherwise consume
@@ -54,7 +52,7 @@ in {
   # at whatever level was picked last instead of xhigh.
   # Placed before "$@" because the last --effort wins, so an explicit
   # `claude --effort high` still overrides this default.
-  wrapper = { extraInputs ? [ ] }: pkgs.writeShellApplication {
+  wrapper = pkgs.writeShellApplication {
     name = "claude";
     runtimeInputs = [ claude-code ] ++ extraInputs;
     text = ''
@@ -88,7 +86,9 @@ in {
         fi
       fi
 
-      # Load each project's direnv environment before every Bash command.
+      # Load each project's direnv environment before every Bash command. The
+      # loader is bash, so the Bash tool runs bash whatever $SHELL says.
+      export CLAUDE_CODE_SHELL=${pkgs.bashInteractive}/bin/bash
       export CLAUDE_ENV_FILE=${agentDirenv.loader}
       exec claude --mcp-config=${mcp.claudeMcpConfig} --effort xhigh "$@" \
         --disallowedTools=${lib.escapeShellArg (lib.concatStringsSep "," agentPermissions.claudeDeny)}
@@ -103,19 +103,16 @@ in {
   # and merge config/claude/settings.json and the profile's overlay over
   # whatever Claude Code has accumulated: the pins win, its own keys survive. A
   # key dropped from the pins lingers in the copy until it is deleted there by
-  # hand.
-  settingsActivation = lib.concatStrings (lib.mapAttrsToList (name: profile: ''
+  # hand. A copy jq cannot read is replaced by the pins alone.
+  settingsActivation = ''
+    merge_settings() { ${pkgs.jq}/bin/jq -s 'reduce .[] as $x ({}; . * $x)' "$@"; }
+  '' + lib.concatStrings (lib.mapAttrsToList (name: profile: let
+    pins = "${../config/claude/settings.json} ${profile.overlay}";
+  in ''
     settings="$HOME/${profile.dir}/settings.json"
     install -d "$(dirname "$settings")"
-    if [ -f "$settings" ] && [ ! -L "$settings" ]; then
-      ${pkgs.jq}/bin/jq -s 'reduce .[] as $x ({}; . * $x)' \
-        "$settings" ${../config/claude/settings.json} ${profile.overlay} > "$settings.new" \
-        || ${pkgs.jq}/bin/jq -s 'reduce .[] as $x ({}; . * $x)' \
-          ${../config/claude/settings.json} ${profile.overlay} > "$settings.new"
-    else
-      ${pkgs.jq}/bin/jq -s 'reduce .[] as $x ({}; . * $x)' \
-        ${../config/claude/settings.json} ${profile.overlay} > "$settings.new"
-    fi
+    { [ -f "$settings" ] && [ ! -L "$settings" ] && merge_settings "$settings" ${pins}; } > "$settings.new" \
+      || merge_settings ${pins} > "$settings.new"
     chmod 0644 "$settings.new"
     mv -f "$settings.new" "$settings"
   '') profiles);

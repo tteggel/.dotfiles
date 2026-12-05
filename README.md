@@ -68,10 +68,9 @@ pushes those pins. It follows the configured branches and tags; it does not
 choose newer release tags.
 
 Manual upgrades also cover merman's release tag in `flake.nix`, Linear's version
-and archive hash in `home/home.nix`, the Node major in `templates/nodejs/flake.nix`,
-and the actions in `.github/workflows/build.yml`. Keep
-Playwright's tag matched to the BookCreator test lockfile, and retain the OpenAI
-document-skills revision while newer revisions omit the installed skills.
+and archive hash in `home/home.nix`, and the actions in
+`.github/workflows/build.yml`. Keep Playwright's tag matched to the BookCreator
+test lockfile.
 
 ## Agent permissions and Google Cloud PAM
 
@@ -151,9 +150,8 @@ both servers and the Windows app's shortcuts. For edits outside a rebuild, run
 `bash scripts/reload-rex.sh` after installing the configs. The Windows server
 must reload before the app; **Reload Config** alone can keep old shortcuts.
 
-Shell logins open a normal shell. Inside Rex, `code-session` opens a coding
-workspace, `session-picker` opens the project picker, and `command-palette`
-opens the native palette. The sandbox profile has plain shells and agent tools.
+Shell logins open bash. The coding workspace, project picker and palette are
+on Rex's keys (below). The sandbox profile has plain shells and agent tools.
 
 This Windows preview was verified with **Client: Remote Control** enabled.
 Disabling it caused the forwarded workspace shortcuts to stop responding in
@@ -174,24 +172,29 @@ available to terminal applications. Locked mode (Ctrl+Shift+G) passes workspace
 and Windows Rex shortcuts to the terminal, and Escape does not unlock it. Copy
 and paste retain Rex's native Windows behavior outside lock.
 
-- The **coding workspace** (Ctrl+Alt+Shift+T, or `code-session`) opens in the
+- The **coding workspace** (Ctrl+Alt+Shift+T) opens in the
   focused terminal's directory: Claude above Codex on the left, and Git, Yazi
   and a terminal on the right. Work directories use Cursor instead of Codex,
   using the model in `config/rex/init.lua` and the work login. Git starts
   expanded; the other tools collapse to one-line summary strips showing the
-  tool, directory, Git branch and change count, and foreground program. A strip redraws when its
-  tool's directory or program changes and re-reads Git status every few seconds
-  while visible; hidden strips do no work. The original terminals keep running
-  off-layout.
+  tool, directory, Git branch and change count, and foreground program. A strip
+  redraws when its tool's directory or program changes. While it is in the
+  active tab and the Rex app is attached, it re-reads Git status every five
+  seconds, and strips showing one repository share each read
+  (`$XDG_RUNTIME_DIR/rex-summary/`). Each strip keeps one `rex do` connection
+  for events and queries, so focus keys and background tabs start no
+  processes. The original terminals keep running off-layout.
 - Focusing or expanding a collapsed tool takes space from the largest tool,
-  keeping tools that have been grown into splits. Moving focus into the tools
+  keeping tools that have been grown into splits. Clicking a summary strip
+  expands its tool the same way. Moving focus into the tools
   from the left returns to the tool last left while it is still open, otherwise
   the expanded one, rather than Rex's nearest strip. Growing a strip turns it into
   a normal split, and shrinking it back restores its summary. Opposite resize
   and swap steps retrace exact previous layouts, even across reloads and
   reconnects; any other layout change starts a new sequence. Closing a summary
-  also closes its hidden terminal; closing a Rex tab closes its hidden tools.
-- The **project picker** (Ctrl+Shift+O, or `session-picker`) lists recent
+  also closes its hidden terminal; closing a Rex tab closes its hidden tools. A
+  summary that crashes starts again rather than taking its terminal with it.
+- The **project picker** (Ctrl+Shift+O) lists recent
   projects first, with history kept across server restarts. It returns to an
   existing coding tab or opens the project in a new one, titled `org/repo` from
   the Git origin. It also clones GitHub repos into `~/src/github.com/org/repo`.
@@ -207,6 +210,11 @@ and paste retain Rex's native Windows behavior outside lock.
 
 New coding tabs start agents fresh; returning to an existing project keeps its
 programs running. Rex's own restore behavior applies after a server restart.
+Each Rex session keeps its workspace state in
+`$XDG_STATE_HOME/rex/workspace/<session>.json`, written only when an action
+changes it. A save forgets the session's closed windows, and a session's first
+save deletes the files of sessions that have ended. Rex restores sessions with
+the same IDs after a server restart, so their state carries over.
 
 ### Tests
 
@@ -215,7 +223,8 @@ project-picker suites (`tests/rex-maintenance.py`, `tests/rex-picker.py`) in the
 build sandbox, with isolated host commands and local Git repositories.
 `python3 tests/rex-workspace.py` checks layouts, summaries, navigation, help, and
 closing against the running WSL Rex server. It uses disposable sessions and
-preserves the existing workspace.
+preserves the existing workspace. The Git-refresh checks expect the Windows Rex
+app to be connected; without it, strips skip periodic Git reads.
 
 ## WSL networking and authentication
 
@@ -257,12 +266,13 @@ change `localhost` to `127.0.0.1` in the hanging tab's URL.
 Node dev servers hit the same wall. `listen(port)` with no host binds `[::]`, so
 Windows Chrome gets `ERR_CONNECTION_REFUSED` from, for example,
 `https://app-local.dev.bookcreator.com:3000`. `config/node/ipv4-listen.js` is
-preloaded into every Node process started from zsh (`NODE_OPTIONS`, set in
-`home/shell.nix`) and makes a host-less `listen` bind `0.0.0.0` instead. Servers
-that pass a host are untouched and `NODE_LISTEN_DUALSTACK=1` switches the shim
-off. It does not cover servers that are not Node, or Node started outside zsh or
-with its own `NODE_OPTIONS`. The `*-local.dev.bookcreator.com` names point at
-localhost through `networking.hosts` on thixos and, for Windows, through the
+preloaded into every Node process started from a login shell (`NODE_OPTIONS`, a
+session variable in `home/shell.nix`) and makes a host-less `listen` bind
+`0.0.0.0` instead. Servers that pass a host are untouched and
+`NODE_LISTEN_DUALSTACK=1` switches the shim off. It does not cover servers that
+are not Node, or Node started outside a login shell or with its own
+`NODE_OPTIONS`. The `*-local.dev.bookcreator.com` names point at localhost
+through `networking.hosts` on thixos and, for Windows, through the
 `--host-resolver-rules` flag on the Chrome (DevTools MCP) shortcut. If a server
 reports one port and `ss -ltn` shows another, a probe on a different address
 poisoned it; wait a minute or probe and bind the same address.

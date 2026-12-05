@@ -67,6 +67,8 @@ local function find_block(window, id)
   end
 end
 
+-- The window an action applies to, the one holding ctx's pane or else the
+-- active window, and the session view it came from.
 local function window_for(ctx)
   local view = checked(rex.session.view{})
   local window, active_window
@@ -74,43 +76,43 @@ local function window_for(ctx)
     if candidate.window_id == view.active_window_id then active_window = candidate end
     if find_block(candidate, ctx.block_id) then window = candidate end
   end
-  return window or active_window
+  return window or active_window, view
 end
 
-local function leaf_rects(node, result)
-  result = result or {}
-  if node.block_id then result[node.block_id] = node.rect
+local function each_leaf(node, fn)
+  if node.block_id then fn(node)
   elseif node.split then
-    leaf_rects(node.split.before, result)
-    leaf_rects(node.split.after, result)
+    each_leaf(node.split.before, fn)
+    each_leaf(node.split.after, fn)
   end
+end
+
+local function leaf_ids(node)
+  local result = {}
+  each_leaf(node, function(leaf) result[#result + 1] = leaf.block_id end)
   return result
 end
 
-local function leaf_ids(node, result)
-  result = result or {}
-  if node.block_id then result[#result + 1] = node.block_id
-  elseif node.split then
-    leaf_ids(node.split.before, result)
-    leaf_ids(node.split.after, result)
-  end
-  return result
-end
-
--- Save history across config reloads/reconnects. Separate test state is supplied
--- by the CLI regression runner; no terminal content is written to this file.
-local function state_file()
+-- Save history across config reloads/reconnects and server restarts, which
+-- keep session and window IDs. Each session has its own file, so actions in
+-- different sessions never overwrite each other's changes. Separate test state
+-- is supplied by the CLI regression runner; no terminal content is saved.
+local function state_dir()
   return os.getenv("REX_WORKSPACE_STATE") or
-    ((os.getenv("XDG_STATE_HOME") or os.getenv("HOME") .. "/.local/state") .. "/rex/workspace.json")
+    ((os.getenv("XDG_STATE_HOME") or os.getenv("HOME") .. "/.local/state") .. "/rex/workspace")
 end
 
-local function load_workspace_state()
-  local file = io.open(state_file(), "r")
-  local state = file and rex.json.decode(file:read("*a")) or nil
-  if file then file:close() end
-  state = state or { windows = {} }
-  state.windows = state.windows or {}
-  return state
+local function state_file(session_id)
+  return state_dir() .. "/" .. session_id .. ".json"
+end
+
+-- A session's saved state, and whether it has saved any yet.
+local function load_workspace_state(session_id)
+  local file = io.open(state_file(session_id), "r")
+  if not file then return { windows = {} }, false end
+  local state = rex.json.decode(file:read("*a"))
+  file:close()
+  return state or { windows = {} }, true
 end
 
 local function logical_id(ws, id)
@@ -120,8 +122,8 @@ local function logical_id(ws, id)
   return id
 end
 
-local function load_workspace(window)
-  local state = load_workspace_state()
+local function load_workspace(session_id, window)
+  local state, saved = load_workspace_state(session_id)
   local ws = state.windows[window.window_id] or { tools = {}, history = {} }
   state.windows[window.window_id] = ws
   for _, layer in ipairs(window.layers) do
@@ -134,24 +136,88 @@ local function load_workspace(window)
       end
     end
   end
-  return ws, state
+  return ws, state, saved
 end
 
-local function save_workspace(state)
-  local path = state_file()
+-- Forget this session's windows that have closed.
+local function prune_windows(state, view)
+  local open = {}
+  for _, window in ipairs(view.windows) do open[window.window_id] = true end
+  for id in pairs(state.windows) do
+    if not open[id] then state.windows[id] = nil end
+  end
+end
+
+-- Delete the files of sessions that have ended. List the files before the
+-- sessions, so a session that starts in between cannot lose its first save.
+local function forget_ended_sessions(dir)
+  local files = rex.exec({ "ls", dir })
+  local list = files and files.ok and rex.call("session.list", {})
+  if not list then return end
+  local live = {}
+  for _, session in ipairs(list.sessions) do live[session.session_id] = true end
+  for name in files.stdout:gmatch("[^\n]+") do
+    local session = name:match("^(.-)%.json")
+    if session and not live[session] then os.remove(dir .. "/" .. name) end
+  end
+end
+
+-- Write this session's saved state, if the action changed it. Only its first
+-- save looks for ended sessions, so other saves make no extra requests.
+local function save_workspace(w)
+  if not w.dirty then return end
+  prune_windows(w.state, w.view)
+  local dir, path = state_dir(), state_file(w.view.session_id)
   local file = io.open(path .. ".tmp", "w")
   if not file then
-    checked(rex.exec({ "mkdir", "-p", path:match("^(.*)/") }))
+    checked(rex.exec({ "mkdir", "-p", dir }))
     file = assert(io.open(path .. ".tmp", "w"))
   end
-  assert(file:write(checked(rex.json.encode(state))))
+  assert(file:write(checked(rex.json.encode(w.state))))
   assert(file:close())
   assert(os.rename(path .. ".tmp", path))
+  if not w.saved then forget_ended_sessions(dir) end
+  w.dirty, w.saved = false, true
+end
+
+-- The workspace an action applies to: its `ctx`, the session `view`, the
+-- `window`, that window's saved workspace `ws` within the session's saved
+-- `state`, whether the session had `saved` any, and `id`, the logical ID of the
+-- pane the action targets. Nil outside any window.
+-- Set `dirty` after changing `ws`, and refresh after changing the layout.
+-- The first sync fetches `blocks`, each block's placement by ID, and whatever
+-- then adds, closes, places or detaches a block records it there, so an action
+-- asks Rex once. Another client's changes meanwhile wait for the next action.
+local function open_workspace(ctx)
+  local window, view = window_for(ctx)
+  if not window then return nil end
+  local ws, state, saved = load_workspace(view.session_id, window)
+  return { ctx = ctx, view = view, window = window, ws = ws, state = state, saved = saved,
+    id = logical_id(ws, ctx.block_id or window.focused_block_id) }
+end
+
+-- Read the workspace's window again after changing its layout or focus.
+local function refresh(w)
+  w.view = checked(rex.session.view{})
+  for _, window in ipairs(w.view.windows) do
+    if window.window_id == w.window.window_id then w.window = window end
+  end
+end
+
+-- Run fn() on workspace w, then save w's state once if fn changed it. Save
+-- even if fn fails partway, so a new summary's pairing outlives a failed swap.
+local function update_workspace(w, fn)
+  local ok, result = pcall(fn)
+  save_workspace(w)
+  if not ok then error(result, 0) end
+  return result
 end
 
 local function window_rects(window)
   local result = {}
-  for _, layer in ipairs(window.layers) do leaf_rects(layer.layout, result) end
+  for _, layer in ipairs(window.layers) do
+    each_leaf(layer.layout, function(leaf) result[leaf.block_id] = leaf.rect end)
+  end
   return result
 end
 
@@ -162,46 +228,70 @@ local function visible_id(window, ws, id)
   return tool and tool.summary_id and rects[tool.summary_id] and tool.summary_id or nil
 end
 
-local function focus_visible(ctx, ws, id)
-  local window = window_for(ctx)
-  local visible = visible_id(window, ws, id)
-  if visible then
-    checked(rex.session.focus_block{ session_id = ctx.session_id, block_id = visible })
+-- Whether block `id` has focus in the session's active window.
+local function has_focus(w, id)
+  return w.window.focused_block_id == id and w.window.window_id == w.view.active_window_id
+end
+
+-- Focus whichever of logical `id` and its summary is visible. A block that
+-- already has focus in the active window is left alone.
+local function focus_visible(w, id)
+  local visible = visible_id(w.window, w.ws, id)
+  if visible and not has_focus(w, visible) then
+    checked(rex.session.focus_block{ session_id = w.ctx.session_id, block_id = visible })
+    w.window.focused_block_id, w.view.active_window_id = visible, w.window.window_id
   end
 end
 
-local function replace_block(ctx, before, after)
+-- The tests' overrides, passed on to summaries and the actions they run.
+local function override_env()
+  local env = {}
+  for _, name in ipairs({ "REX_WORKSPACE_CONFIG", "REX_WORKSPACE_STATE", "REX_WORKSPACE_SUMMARY" }) do
+    env[name] = os.getenv(name)
+  end
+  return next(env) and env or nil
+end
+
+-- `w` must be synced, so its block list can record the swap.
+local function replace_block(w, before, after)
   -- Wrap only this leaf, then remove it. All surrounding dividers retain their
   -- IDs and exact ratios, and both programs remain alive throughout the swap.
   checked(rex.session.move_block{
-    session_id = ctx.session_id, block_id = after, anchor_block_id = before,
+    session_id = w.ctx.session_id, block_id = after, anchor_block_id = before,
     direction = "horizontal", side = "after", ratio = 0.5,
   })
-  checked(rex.session.detach_block{ session_id = ctx.session_id, block_id = before })
+  checked(rex.session.detach_block{ session_id = w.ctx.session_id, block_id = before })
+  w.blocks[after], w.blocks[before] = "placed", "detached"
 end
 
 -- Summary terminals occupy collapsed slots. The real terminals are detached,
 -- so a tiny pane never makes a full-screen program redraw at an unusable size.
-local function sync_summaries(ctx, ws, state)
-  local window = window_for(ctx)
-  local focused = logical_id(ws, window.focused_block_id)
-  local rects = window_rects(window)
-  local present = {}
-  for _, block in ipairs(checked(rex.session.list_blocks{}).blocks) do
-    present[block.block_id] = block
+-- Refreshes the window only if it changed anything; callers restore focus.
+local function sync_summaries(w)
+  local ctx, ws = w.ctx, w.ws
+  local rects = window_rects(w.window)
+  local changed = false
+  if not w.blocks then
+    w.blocks = {}
+    for _, block in ipairs(checked(rex.session.list_blocks{}).blocks) do
+      w.blocks[block.block_id] = block.placement
+    end
   end
+  local present = w.blocks
   for live, tool in pairs(ws.tools) do
     local summary = tool.summary_id
     if not present[live] or (summary and not present[summary]) then
       -- Closing a visible summary closes its hidden terminal as well. The
       -- renderer handles mouse closes; this also reconciles reloads and races.
-      if present[live] and present[live].placement == "detached" then
+      if present[live] == "detached" then
         rex.call("block.close", { session_id = ctx.session_id, block_id = live })
+        present[live] = nil
       end
       if summary and present[summary] then
         rex.call("block.close", { session_id = ctx.session_id, block_id = summary })
+        present[summary] = nil
       end
-      ws.tools[live] = nil
+      ws.tools[live], w.dirty, changed = nil, true, true
     else
       local visible = rects[live] and live or summary
       local rect = visible and rects[visible]
@@ -209,27 +299,34 @@ local function sync_summaries(ctx, ws, state)
         local collapsed = is_collapsed(rect[4])
         if collapsed and visible == live then
           if not summary then
+            -- A summary that exits starts again, so its strip only goes when
+            -- something closes it. Closing it hangs up the loop, and the
+            -- summary closes the tool it hid (above, if that fails); a crash
+            -- must not look like that and take the user's hidden program.
+            -- rex-summary (home/rex.nix) packages config/rex/summary.py. The
+            -- tests set REX_WORKSPACE_SUMMARY to run their checkout's copy.
             summary = checked(rex.session.new_block{
               session_id = ctx.session_id, label = tool.label,
               flavor = terminal .. ".shell",
-              options = { cwd = cwd_for({ block_id = live }), shell = "none", command = { "python3", "-u", os.getenv("REX_WORKSPACE_SUMMARY")
-                or (os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.config") .. "/rex/summary.py",
-                ctx.session_id, live, tool.label } },
+              options = { cwd = cwd_for({ block_id = live }), shell = "none", command = {
+                "/bin/sh", "-c", 'while :; do "$@"; sleep 1; done', "summary",
+                os.getenv("REX_WORKSPACE_SUMMARY") or "rex-summary",
+                ctx.session_id, live, tool.label }, env = override_env() },
             }).block_id
-            tool.summary_id = summary
-            -- Persist the pair before either side becomes hidden.
-            save_workspace(state)
+            -- update_workspace saves the pair even if hiding the live side fails.
+            tool.summary_id, w.dirty = summary, true
+            present[summary] = "detached"
           end
-          replace_block(ctx, live, summary)
+          replace_block(w, live, summary)
+          changed = true
         elseif not collapsed and visible == summary then
-          replace_block(ctx, summary, live)
+          replace_block(w, summary, live)
+          changed = true
         end
       end
     end
   end
-  focus_visible(ctx, ws, focused)
-  save_workspace(state)
-  return window_for(ctx)
+  if changed then refresh(w) end
 end
 
 -- The tool column top to bottom, each tool's height, and the index of
@@ -275,40 +372,59 @@ local function largest_other(heights, selected)
   return largest
 end
 
+-- Move only the dividers whose ratio changes. Rex documents that any resize
+-- wakes every summary strip, even one that moves nothing.
 local function set_heights(ctx, tools, heights)
-  local remaining = 1
+  local remaining, current = 1, 1
   for i = 1, #tools - 1 do
-    checked(rex.session.resize_pane{
-      session_id = ctx.session_id, direction = "vertical",
-      before_block_id = tools[i].visible, after_block_id = tools[i + 1].visible,
-      ratio = heights[i] / remaining,
-    })
-    remaining = remaining - heights[i]
+    local ratio = heights[i] / remaining
+    if ratio ~= tools[i].rect[4] / current then
+      checked(rex.session.resize_pane{
+        session_id = ctx.session_id, direction = "vertical",
+        before_block_id = tools[i].visible, after_block_id = tools[i + 1].visible,
+        ratio = ratio,
+      })
+    end
+    remaining, current = remaining - heights[i], current - tools[i].rect[4]
   end
 end
 
-local function expand_tool(ctx, name)
-  local window = window_for(ctx)
-  if not window then error("Open a coding workspace first", 0) end
-  local ws, state = load_workspace(window)
-  window = sync_summaries(ctx, ws, state)
-  local target = logical_id(ws, ctx.block_id or window.focused_block_id)
-  for live, tool in pairs(ws.tools) do
-    if name and tool.label == name and visible_id(window, ws, live) then target = live end
-  end
-  if not ws.tools[target] then error("Focus Git, Yazi or Terminal before expanding it", 0) end
-  local tools, heights, selected = column_tools(window, ws, target)
+-- Focus logical tool `target`, first giving it the largest tool's accordion
+-- space if it is collapsed. `w` must be synced.
+local function expand(w, target)
+  if not w.ws.tools[target] then error("Focus Git, Yazi or Terminal before expanding it", 0) end
+  local tools, heights, selected = column_tools(w.window, w.ws, target)
   local donor = tools and largest_other(heights, selected)
   -- An already open split keeps its height. A collapsed tool takes the
   -- largest tool's accordion space; other manually opened splits stay put.
   if selected and donor and is_collapsed(heights[selected]) then
     heights[selected] = heights[selected] + heights[donor] - collapsed_tool_height
     heights[donor] = collapsed_tool_height
-    set_heights(ctx, tools, heights)
-    sync_summaries(ctx, ws, state)
+    set_heights(w.ctx, tools, heights)
+    refresh(w)
+    sync_summaries(w)
   end
-  focus_visible(ctx, ws, target)
-  return { tool = ws.tools[target].label, window_id = window.window_id }
+  focus_visible(w, target)
+  return { tool = w.ws.tools[target].label, window_id = w.window.window_id }
+end
+
+-- The visible tool labeled `name`, if any.
+local function tool_named(w, name)
+  for live, tool in pairs(w.ws.tools) do
+    if tool.label == name and visible_id(w.window, w.ws, live) then return live end
+  end
+end
+
+local function expand_tool(ctx, name, if_focused)
+  local w = open_workspace(ctx)
+  if not w then error("Open a coding workspace first", 0) end
+  -- A strip asks for this when something focuses it, such as a click. Focus
+  -- may have moved on by now, as when a key passes over the strip.
+  if if_focused and not has_focus(w, ctx.block_id) then return nil end
+  return update_workspace(w, function()
+    sync_summaries(w)
+    return expand(w, name and tool_named(w, name) or w.id)
+  end)
 end
 
 local function first_block(node)
@@ -340,32 +456,42 @@ local function signature(saved)
   return table.concat(keys, ";")
 end
 
-local function restore_snapshot(ctx, ws, saved)
+-- Swap blocks back into their saved places, then move only the dividers that
+-- differ. Swaps keep every split, so the window read before them still holds
+-- each divider's ratio and which of a tool's two blocks is visible.
+local function restore_snapshot(w, saved)
+  local ctx, window, ws = w.ctx, w.window, w.ws
   for _, target in ipairs(saved) do
+    local layer
+    for _, candidate in ipairs(window.layers) do
+      if candidate.layer_id == target.layer_id then layer = candidate end
+    end
+    local current = {}
+    for i, id in ipairs(layer and leaf_ids(layer.layout) or {}) do current[i] = logical_id(ws, id) end
     for index, live in ipairs(leaf_ids(target.layout)) do
-      local window, current = window_for(ctx), {}
-      for _, layer in ipairs(window.layers) do
-        if layer.layer_id == target.layer_id then
-          for i, id in ipairs(leaf_ids(layer.layout)) do current[i] = logical_id(ws, id) end
-        end
-      end
       if current[index] ~= live then
         checked(rex.session.swap_blocks{ session_id = ctx.session_id,
           block_id = visible_id(window, ws, current[index]),
           other_block_id = visible_id(window, ws, live) })
+        for j = index + 1, #current do
+          if current[j] == live then current[j] = current[index] end
+        end
+        current[index] = live
       end
     end
-    local function resize(node)
+    local function resize(node, now)
       if not node.split then return end
-      local s, window = node.split, window_for(ctx)
-      checked(rex.session.resize_pane{
-        session_id = ctx.session_id, direction = s.direction, ratio = s.ratio,
-        before_block_id = visible_id(window, ws, first_block(s.before)),
-        after_block_id = visible_id(window, ws, first_block(s.after)),
-      })
-      resize(s.before); resize(s.after)
+      local s, n = node.split, now and now.split
+      if not (n and n.direction == s.direction and n.ratio == s.ratio) then
+        checked(rex.session.resize_pane{
+          session_id = ctx.session_id, direction = s.direction, ratio = s.ratio,
+          before_block_id = visible_id(window, ws, first_block(s.before)),
+          after_block_id = visible_id(window, ws, first_block(s.after)),
+        })
+      end
+      resize(s.before, n and n.before); resize(s.after, n and n.after)
     end
-    resize(target.layout)
+    resize(target.layout, layer and layer.layout)
   end
 end
 
@@ -406,28 +532,31 @@ local opposite = { grow = "shrink", shrink = "grow", left = "right", right = "le
   up = "down", down = "up" }
 
 local function edit_workspace(ctx, kind, operation, change)
-  local window = window_for(ctx)
-  if not window then return end
-  local ws, state = load_workspace(window)
-  window = sync_summaries(ctx, ws, state)
-  local focused = logical_id(ws, ctx.block_id or window.focused_block_id)
-  local before = snapshot(window, ws)
-  local last = ws.history[#ws.history]
-  if last and last.kind == kind and last.block_id == focused
-      and last.operation == opposite[operation] and last.after == signature(before) then
-    restore_snapshot(ctx, ws, last.before)
-    table.remove(ws.history)
-  else
-    -- A mouse resize, close, or new split starts a new history. Never replay a
-    -- saved arrangement over an unrelated structural edit.
-    if last and last.after ~= signature(before) then ws.history = {} end
-    change(window, ws, focused)
-    local after = snapshot(window_for(ctx), ws)
-    ws.history[#ws.history + 1] = { kind = kind, operation = operation,
-      block_id = focused, before = before, after = signature(after) }
-  end
-  sync_summaries(ctx, ws, state)
-  focus_visible(ctx, ws, focused)
+  local w = open_workspace(ctx)
+  if not w then return end
+  return update_workspace(w, function()
+    sync_summaries(w)
+    local ws, focused = w.ws, w.id
+    local before = snapshot(w.window, ws)
+    local last = ws.history[#ws.history]
+    if last and last.kind == kind and last.block_id == focused
+        and last.operation == opposite[operation] and last.after == signature(before) then
+      restore_snapshot(w, last.before)
+      table.remove(ws.history)
+      refresh(w)
+    else
+      -- A mouse resize, close, or new split starts a new history. Never replay a
+      -- saved arrangement over an unrelated structural edit.
+      if last and last.after ~= signature(before) then ws.history = {} end
+      change(w, focused)
+      refresh(w)
+      ws.history[#ws.history + 1] = { kind = kind, operation = operation,
+        block_id = focused, before = before, after = signature(snapshot(w.window, ws)) }
+    end
+    w.dirty = true
+    sync_summaries(w)
+    focus_visible(w, focused)
+  end)
 end
 
 action{
@@ -436,8 +565,8 @@ action{
   category = "Pane",
   args = { grow = "boolean" },
   run = function(ctx, args)
-    return edit_workspace(ctx, "resize", args.grow and "grow" or "shrink", function(window, ws, focused)
-      local tools, heights, selected = column_tools(window, ws, focused)
+    return edit_workspace(ctx, "resize", args.grow and "grow" or "shrink", function(w, focused)
+      local tools, heights, selected = column_tools(w.window, w.ws, focused)
       if selected and #tools > 1 then
         if args.grow then
           local remaining = math.min(resize_step, 1 - (#tools - 1) * collapsed_tool_height - heights[selected])
@@ -456,7 +585,7 @@ action{
         set_heights(ctx, tools, heights)
         return
       end
-      local parent = enclosing_splits(window, ws, focused)[1]
+      local parent = enclosing_splits(w.window, w.ws, focused)[1]
       if parent then
         nudge(ctx, parent.split, (args.grow and resize_step or -resize_step)
           * (parent.side == "before" and 1 or -1))
@@ -472,8 +601,8 @@ action{
   args = { direction = "string" },
   run = function(ctx, args)
     if args.direction ~= "up" and args.direction ~= "down" then error("Use up or down", 0) end
-    return edit_workspace(ctx, "height", args.direction, function(window, ws, focused)
-      local tools, heights, selected = column_tools(window, ws, focused)
+    return edit_workspace(ctx, "height", args.direction, function(w, focused)
+      local tools, heights, selected = column_tools(w.window, w.ws, focused)
       if selected and #tools > 1 then
         local before = selected > 1 and selected - 1 or 1
         local donor = args.direction == "up" and before or before + 1
@@ -483,7 +612,7 @@ action{
         set_heights(ctx, tools, heights)
         return
       end
-      for _, parent in ipairs(enclosing_splits(window, ws, focused)) do
+      for _, parent in ipairs(enclosing_splits(w.window, w.ws, focused)) do
         if parent.split.direction == "vertical" then
           return nudge(ctx, parent.split, args.direction == "up" and -resize_step or resize_step)
         end
@@ -499,12 +628,13 @@ action{
   args = { direction = "string" },
   run = function(ctx, args)
     if not opposite[args.direction] then error("Use left, right, up or down", 0) end
-    return edit_workspace(ctx, "move", args.direction, function(window, ws, focused)
-      local source = visible_id(window, ws, focused)
-      checked(rex.session.focus_block{ session_id = ctx.session_id, block_id = source })
+    return edit_workspace(ctx, "move", args.direction, function(w, focused)
+      -- Rex finds the neighbor; focus then returns to the moving pane.
+      focus_visible(w, focused)
       checked(rex.session.focus_direction{ session_id = ctx.session_id, direction = args.direction })
-      local target = window_for(ctx).focused_block_id
-      checked(rex.session.focus_block{ session_id = ctx.session_id, block_id = source })
+      refresh(w)
+      local source, target = visible_id(w.window, w.ws, focused), w.window.focused_block_id
+      focus_visible(w, focused)
       if target ~= source then
         checked(rex.session.swap_blocks{ session_id = ctx.session_id,
           block_id = source, other_block_id = target })
@@ -518,17 +648,17 @@ action{
   title = "Close workspace pane",
   category = "Pane",
   run = function(ctx)
-    local window = window_for(ctx)
-    if not window then return end
-    local ws, state = load_workspace(window)
-    local id = logical_id(ws, ctx.block_id or window.focused_block_id)
-    local tool = ws.tools[id]
-    checked(rex.call("block.close", { session_id = ctx.session_id, block_id = id }))
-    if tool and tool.summary_id then
-      rex.call("block.close", { session_id = ctx.session_id, block_id = tool.summary_id })
-    end
-    ws.tools[id], ws.history = nil, {}
-    save_workspace(state)
+    local w = open_workspace(ctx)
+    if not w then return end
+    return update_workspace(w, function()
+      local id, ws = w.id, w.ws
+      local tool = ws.tools[id]
+      checked(rex.call("block.close", { session_id = ctx.session_id, block_id = id }))
+      if tool and tool.summary_id then
+        rex.call("block.close", { session_id = ctx.session_id, block_id = tool.summary_id })
+      end
+      ws.tools[id], ws.history, w.dirty = nil, {}, true
+    end)
   end,
 }
 
@@ -538,41 +668,46 @@ action{
   title = "Next pane layout: columns / rows / main and stack",
   category = "Pane",
   run = function(ctx)
-    local window = window_for(ctx)
-    if not window then return end
-    local ws, state = load_workspace(window)
-    window = sync_summaries(ctx, ws, state)
-    local focused = logical_id(ws, ctx.block_id or window.focused_block_id)
-    -- Layout cycling gives every tool a normal-sized pane again.
-    for live, tool in pairs(ws.tools) do
-      if tool.summary_id and visible_id(window, ws, live) == tool.summary_id then
-        replace_block(ctx, tool.summary_id, live)
-      end
-    end
-    window = window_for(ctx)
-    for _, layer in ipairs(window.layers) do
-      if layer.kind == "tiled" then
-        local ids = leaf_ids(layer.layout)
-        if #ids < 2 then return end
-        local mode = (ws.layout_cycle or 0) % 3 + 1
-        for i = 2, #ids do
-          checked(rex.session.detach_block{ session_id = ctx.session_id, block_id = ids[i] })
+    local w = open_workspace(ctx)
+    if not w then return end
+    return update_workspace(w, function()
+      sync_summaries(w)
+      local ws, result = w.ws, nil
+      for _, layer in ipairs(w.window.layers) do
+        if layer.kind == "tiled" then
+          -- Layout cycling gives every tool a normal-sized pane again, so it
+          -- places live programs where their summaries showed.
+          local ids = {}
+          each_leaf(layer.layout, function(leaf) ids[#ids + 1] = logical_id(ws, leaf.block_id) end)
+          if #ids < 2 then break end
+          local mode = (ws.layout_cycle or 0) % 3 + 1
+          local first = visible_id(w.window, ws, ids[1])
+          if first ~= ids[1] then replace_block(w, first, ids[1]) end
+          for i = 2, #ids do
+            local id = visible_id(w.window, ws, ids[i])
+            checked(rex.session.detach_block{ session_id = ctx.session_id, block_id = id })
+            w.blocks[id] = "detached"
+          end
+          for i = 2, #ids do
+            local direction = mode == 1 and "horizontal" or "vertical"
+            local ratio = 1 / (#ids - i + 2)
+            if mode == 3 and i == 2 then direction, ratio = "horizontal", 0.55 end
+            checked(rex.session.move_block{
+              session_id = ctx.session_id, block_id = ids[i], anchor_block_id = ids[i - 1],
+              direction = direction, side = "after", ratio = ratio,
+            })
+            w.blocks[ids[i]] = "placed"
+          end
+          ws.layout_cycle, ws.history, w.dirty = mode, {}, true
+          refresh(w)
+          sync_summaries(w)
+          result = { layout = ({ "columns", "rows", "main and stack" })[mode] }
+          break
         end
-        for i = 2, #ids do
-          local direction = mode == 1 and "horizontal" or "vertical"
-          local ratio = 1 / (#ids - i + 2)
-          if mode == 3 and i == 2 then direction, ratio = "horizontal", 0.55 end
-          checked(rex.session.move_block{
-            session_id = ctx.session_id, block_id = ids[i], anchor_block_id = ids[i - 1],
-            direction = direction, side = "after", ratio = ratio,
-          })
-        end
-        ws.layout_cycle, ws.history = mode, {}
-        sync_summaries(ctx, ws, state)
-        focus_visible(ctx, ws, focused)
-        return { layout = ({ "columns", "rows", "main and stack" })[mode] }
       end
-    end
+      focus_visible(w, w.id)
+      return result
+    end)
   end,
 }
 
@@ -582,38 +717,52 @@ action{
   category = "Development",
   args = { direction = "string" },
   run = function(ctx, args)
-    local window = window_for(ctx)
-    local ws, state, source
-    if window then
-      ws, state = load_workspace(window)
-      source = logical_id(ws, ctx.block_id or window.focused_block_id)
+    local function move()
+      checked(rex.session.focus_direction{ session_id = ctx.session_id, direction = args.direction })
+    end
+    local w = open_workspace(ctx)
+    if not w then return move() end
+    return update_workspace(w, function()
+      local ws, source = w.ws, w.id
+      -- Remember the tool being left, so focus can come back to it.
+      if ws.tools[source] and ws.selected ~= source then
+        ws.selected, w.dirty = source, true
+      end
+      -- Up and down the tool column the next tool is known. Focusing it
+      -- directly saves landing on a strip that is about to be replaced.
+      local tools, _, index = column_tools(w.window, ws, source)
+      local step = ({ up = -1, down = 1 })[args.direction]
+      local neighbor = index and step and tools[index + step]
+      if neighbor then
+        sync_summaries(w)
+        return expand(w, neighbor.id)
+      end
       -- Start at this client's pane even when another client changed server
       -- focus. A queued key can still name the live terminal or summary that
       -- the last key detached. Resolve its visible partner before focusing it.
-      if ctx.block_id then focus_visible(ctx, ws, source) end
-      -- Remember the tool being left, so focus can come back to it.
-      if ws.tools[source] and ws.selected ~= source then
-        ws.selected = source
-        save_workspace(state)
-      end
-    end
-    checked(rex.session.focus_direction{
-      session_id = ctx.session_id, direction = args.direction,
-    })
-    window = window_for({ session_id = ctx.session_id })
-    if window then
-      local block, layer = find_block(window, window.focused_block_id)
+      if ctx.block_id then focus_visible(w, source) end
+      move()
+      refresh(w)
+      local block, layer = find_block(w.window, w.window.focused_block_id)
       if block and layer.kind == "tiled" and is_tool(block.label) then
-        local target = ws and logical_id(ws, block.block_id)
-        if source and target and not ws.tools[source] and ws.tools[target] then
-          target = selected_tool(window, ws) or target
-          return expand_tool({ session_id = ctx.session_id, block_id = target }, ws.tools[target].label)
+        local target = logical_id(ws, block.block_id)
+        if source and not ws.tools[source] and ws.tools[target] then
+          target = selected_tool(w.window, ws) or target
         end
-        return expand_tool({ session_id = ctx.session_id, block_id = block.block_id }, block.label)
+        sync_summaries(w)
+        return expand(w, target)
       end
-    end
+    end)
   end,
 }
+
+-- A focused floating pane over `window`, the size of `bounds`.
+local function floating(ctx, window, bounds, label, command)
+  return checked(rex.session.new_layer{
+    session_id = ctx.session_id, window_id = window and window.window_id,
+    bounds = bounds, focus = true, layout = pane(label, cwd_for(ctx), command),
+  })
+end
 
 local function session_picker()
   return os.getenv("REX_SESSION_PICKER") or "session-picker"
@@ -662,10 +811,12 @@ action{
             pane("Yazi", cwd, { "yazi" }),
             pane("Terminal", cwd)))),
     })
-    expand_tool({ session_id = ctx.session_id, block_id = result.block_ids[1] }, "Git")
-    local state = load_workspace_state()
-    state.windows[result.window_id].project = cwd
-    save_workspace(state)
+    local w = open_workspace({ session_id = ctx.session_id, block_id = result.block_ids[1] })
+    update_workspace(w, function()
+      sync_summaries(w)
+      expand(w, tool_named(w, "Git"))
+      w.ws.project, w.dirty = cwd, true
+    end)
     remember_project(cwd)
     if ctx.client_id and args.client_id ~= "" then
       rex.client.queue("client.tab.goto", { index = -1 })
@@ -681,8 +832,9 @@ action{
   args = { cwd = "string", client_id = "string?" },
   run = function(ctx, args)
     local cwd = cwd_for(ctx, args)
-    local state = load_workspace_state()
-    for index, window in ipairs(checked(rex.session.view{}).windows) do
+    local view = checked(rex.session.view{})
+    local state = load_workspace_state(view.session_id)
+    for index, window in ipairs(view.windows) do
       local ws = state.windows[window.window_id]
       if ws and ws.project == cwd then
         checked(rex.session.focus_window{ session_id = ctx.session_id, window_id = window.window_id })
@@ -712,18 +864,14 @@ action{
     local block = window and find_block(window, ctx.block_id)
     local owner = block and block.owner
     local client_id = apps[ctx.client_id] and ctx.client_id or (owner and apps[owner] and owner) or ""
-    return checked(rex.session.new_layer{
-      session_id = ctx.session_id, window_id = window and window.window_id,
-      bounds = { 0.12, 0.12, 0.76, 0.76 }, focus = true,
-      layout = pane("Projects", cwd_for(ctx), { "bash", "-c", [[
-"$1" --pick "$2" "$3"
+    return floating(ctx, window, { 0.12, 0.12, 0.76, 0.76 }, "Projects", { "bash", "-c", [[
+"$1" "$2" "$3"
 status=$?
 if [ "$status" -ne 0 ]; then
   printf '\nPicker failed (exit %s). Press Enter to close.\n' "$status"
   read -r
 fi
-]], "rex-project-picker", session_picker(), ctx.session_id, client_id }),
-    })
+]], "rex-project-picker", session_picker(), ctx.session_id, client_id })
   end,
 }
 
@@ -739,7 +887,8 @@ action{
   name = "code_tool_expand",
   title = "Tools: Expand focused right-hand tool",
   category = "Development",
-  run = function(ctx) return expand_tool(ctx) end,
+  args = { if_focused = "boolean?" },
+  run = function(ctx, args) return expand_tool(ctx, nil, args and args.if_focused) end,
 }
 for _, tool in ipairs(tool_labels) do
   action{
@@ -1016,12 +1165,7 @@ action{
   title = "Workspace keybindings help",
   category = "Development",
   run = function(ctx)
-    local window = window_for(ctx)
-    return checked(rex.session.new_layer{
-      session_id = ctx.session_id, window_id = window and window.window_id,
-      bounds = { 0.12, 0.08, 0.76, 0.84 }, focus = true,
-      layout = pane("Rex keybindings", cwd_for(ctx),
-        { "bash", "-c", [[printf '%s' "$1"; read -rsn1 _]], "rex-keybindings", help_text() }),
-    })
+    return floating(ctx, window_for(ctx), { 0.12, 0.08, 0.76, 0.84 }, "Rex keybindings",
+      { "bash", "-c", [[printf '%s' "$1"; read -rsn1 _]], "rex-keybindings", help_text() })
   end,
 }

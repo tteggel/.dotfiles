@@ -1,8 +1,4 @@
 {
-  inputs,
-  outputs,
-  lib,
-  config,
   pkgs,
   ...
 }: {
@@ -10,6 +6,7 @@
 
   nix.settings.trusted-users = [ "root" "thom" ];
 
+  wsl.defaultUser = "thom";
   networking.hostName = "thixos";
 
   # BookCreator's local dev apps must run on these origins (CORS), but public
@@ -34,7 +31,7 @@
     thom = {
       isNormalUser = true;
       extraGroups = ["wheel"];
-      shell = pkgs.zsh;
+      shell = pkgs.bashInteractive;
       linger = true;
     };
   };

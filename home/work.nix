@@ -4,6 +4,7 @@
   # coding workspace and run Claude Code on the work login. Matched without regard
   # to case: `gh repo clone` creates KamiHQ/, a hand-typed path may not.
   orgs = [ "bookcreator" "KamiHQ" ];
+  orgDirs = sep: lib.concatMapStringsSep sep (org: "/home/thom/src/github.com/${org}/") orgs;
 
   # SHA-256 of the lowercase email of the work Claude account. The claude
   # wrapper (home/claude.nix) checks a profile's stored login against it, so the
@@ -38,12 +39,12 @@
   approval = {
     environment = [
       "**Primary use**: software development on the user's employer's repositories (Book Creator and Kami)"
-      "**Trusted repos**: every repository under /home/thom/src/github.com/bookcreator/ and /home/thom/src/github.com/KamiHQ/, and their origin remotes in the bookcreator and KamiHQ GitHub organizations. Work often spans several sibling repositories in the same organization; reading and changing one the task depends on is in project scope, not scope escalation"
+      "**Trusted repos**: every repository under ${orgDirs " and "}, and their origin remotes in the ${lib.concatStringsSep " and " orgs} GitHub organizations. Work often spans several sibling repositories in the same organization; reading and changing one the task depends on is in project scope, not scope escalation"
       "**Cloud**: Google Cloud. The gcloud default project is the Test environment. Projects, clusters, namespaces, datasets and databases whose names suggest Live or production hold real user data"
       "**Local development**: a rootless Docker daemon started on demand (docker-daemon), the Firebase emulators, and package-registry credentials that each repository's own login script refreshes"
     ];
     allow = [
-      "Sibling Repositories: reading, searching and editing files in any repository under /home/thom/src/github.com/bookcreator/ or /home/thom/src/github.com/KamiHQ/ that the task depends on"
+      "Sibling Repositories: reading, searching and editing files in any repository under ${orgDirs " or "} that the task depends on"
       "Follow-Up Work: a question about work in the repository, such as \"wdyt of the review comments\" or \"what's wrong with this test\", delegates the follow-up; making, testing and committing the changes the agent concludes are needed is in scope"
       "Build and Test: building, testing, linting, formatting and type-checking (node, npm, npx, pnpm, yarn, mocha, tsc, biome, turbo, playwright, python, make, nix, direnv), including piping their output through tail, head or grep"
       "Local Containers: starting the rootless Docker daemon (docker-daemon, rootlesskit, dockerd --rootless, unshare), docker build and run, build secrets from the user's own package-registry credentials, refreshing those with the repository's login script, and --no-sandbox for headless Chrome inside a container"
@@ -85,7 +86,7 @@
     - Don't add `[skip ci]`, `--no-verify` or similar unless the user asks.
   '';
 in {
-  inherit orgs claudeAccountSha256 workDir approval agentInstructions;
+  inherit claudeAccountSha256 workDir approval agentInstructions;
 
   # Git's per-directory identity for every work organization.
   gitIncludes = email: map (org: {

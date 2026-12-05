@@ -1,4 +1,4 @@
-{ lib, grok, servers }: let
+{ pkgs, lib, grok, extraInputs, servers }: let
   # Grok's default reasoning effort, the top of the canonical ladder
   # none/minimal/low/medium/high/xhigh/max; a model that does not advertise
   # `max` falls back to the top level its own menu offers.
@@ -18,15 +18,29 @@
   # cannot carry it, and there is no `grok config set` to seed config.toml with
   # either. That leaves the env var GROK_AUTO_COMPACT_THRESHOLD_PERCENT -- read
   # by the same config resolver, clamped to 0..=100 -- as the durable slot.
-  # Exported alongside GROK_CONFIG in home/home.nix and home/agent.nix.
+  # Set alongside GROK_CONFIG by the wrapper below.
   autoCompactThresholdPercent = 51;
-in {
-  inherit autoCompactThresholdPercent;
 
   # GROK_CONFIG is a config overlay layered above ~/.grok/config.toml, and
   # `models` is on its allowlist. An env var is also the one slot Grok cannot
   # rewrite -- see the note on mcpSeed below.
   envOverlay = builtins.toJSON { models.default_reasoning_effort = reasoningEffort; };
+in {
+  # The wrapper, not the shell profile, sets both variables, so Grok started
+  # from a Rex action or any other non-interactive launcher gets them too.
+  # `extraInputs` go on the PATH of everything Grok runs (doc-skill tools).
+  # The package's other commands (its `agent` launcher) stay as they are.
+  wrapper = pkgs.symlinkJoin {
+    name = "grok-wrapped";
+    paths = [ grok ];
+    nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+    postBuild = ''
+      wrapProgram $out/bin/grok \
+        --set GROK_CONFIG ${lib.escapeShellArg envOverlay} \
+        --set GROK_AUTO_COMPACT_THRESHOLD_PERCENT ${toString autoCompactThresholdPercent} \
+        ${lib.optionalString (extraInputs != [ ]) "--prefix PATH : ${lib.makeBinPath extraInputs}"}
+    '';
+  };
 
   # `~/.grok/managed_config.toml` looks like the declarative slot -- it takes
   # the same keys as config.toml and Grok never writes it during a session --
@@ -44,9 +58,7 @@ in {
   # "System Managed" and is immune, being root-owned and outside $GROK_HOME.
   # It is not used here so that NixOS and standalone home-manager share one
   # mechanism.)
-  mcpSeed = lib.concatMapStringsSep "\n" (name: let
-    srv = servers.${name};
-    args = lib.concatMapStringsSep " " lib.escapeShellArg srv.args;
-  in "${grok}/bin/grok mcp add ${lib.escapeShellArg name} ${lib.escapeShellArg srv.command} -- ${args} >/dev/null || true")
-    (builtins.attrNames servers);
+  mcpSeed = lib.concatStringsSep "\n" (lib.mapAttrsToList (name: srv:
+    "${grok}/bin/grok mcp add ${lib.escapeShellArg name} ${lib.escapeShellArg srv.command} -- ${lib.escapeShellArgs srv.args} >/dev/null || true")
+    servers);
 }

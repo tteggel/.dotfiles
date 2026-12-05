@@ -6,6 +6,7 @@ Run: python3 tests/rex-workspace.py
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import tempfile
 import time
@@ -13,6 +14,12 @@ import unittest
 
 CONFIG = Path(__file__).resolve().parents[1] / "config/rex/init.lua"
 PROBE = "import os,tty;tty.setraw(0);print('LIVE TOOL READY\\r',flush=True)\nwhile True: os.read(0,4096)"
+# Lua that collects the workspace config's actions into `actions`, by name.
+LOAD_ACTIONS = '''local actions = {}
+assert(loadfile(rex.args.config))(function(definition)
+  actions[definition.name] = definition.run
+end)
+'''
 
 
 def rex(*args, env=None):
@@ -54,6 +61,12 @@ def screen(sid, bid, **args):
     return api("com.superlogical.terminal.format", session_id=sid, block_id=bid, args=args)["content"]
 
 
+def reaped_child_cpu(pid):
+    """cutime + cstime: CPU used by every child the process has waited for."""
+    fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
+    return int(fields[13]) + int(fields[14])
+
+
 def wait_for(fetch, done, message, tries=40):
     """Poll fetch() every 100 ms until done(value); return the value or fail."""
     for _ in range(tries):
@@ -67,8 +80,9 @@ def wait_for(fetch, done, message, tries=40):
 class Workspace(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="rex-workspace-test-")
-        self.env = dict(os.environ, REX_WORKSPACE_STATE=self.tmp.name + "/state.json",
-                        REX_WORKSPACE_SUMMARY=str(CONFIG.with_name("summary.py")))
+        self.env = dict(os.environ, REX_WORKSPACE_STATE=self.tmp.name + "/state",
+                        REX_WORKSPACE_SUMMARY=str(CONFIG.with_name("summary.py")),
+                        REX_WORKSPACE_CONFIG=str(CONFIG))
         self.repo = Path(self.tmp.name) / "repo"
         self.repo.mkdir()
         def tool(label):
@@ -81,9 +95,7 @@ class Workspace(unittest.TestCase):
                      initial_windows=[{"window_label": "disposable", "layout": layout}])
         self.sid = result["session_id"]
         self.ids = self.placed()
-        self.pids = {label: api("com.superlogical.terminal.process", session_id=self.sid,
-                               block_id=bid, args={})["child"]["pid"]
-                     for label, bid in self.ids.items()}
+        self.pids = {label: self.process(bid)["child"]["pid"] for label, bid in self.ids.items()}
 
     def tearDown(self):
         api("session.destroy", session_id=self.sid)
@@ -100,12 +112,20 @@ class Workspace(unittest.TestCase):
         return rex("do", "-s", self.sid, "-b", bid, str(CONFIG), "--action", name,
                    "--args", json.dumps(args), "--json", env=self.env)
 
+    def lua(self, source, **args):
+        """Run Lua `source` in this session; rex.args.config is the config's path."""
+        return rex("do", "-s", self.sid, "-e", source, "--args",
+                   json.dumps({"config": str(CONFIG), **args}), "--json", env=self.env)
+
+    def process(self, bid):
+        return api("com.superlogical.terminal.process", session_id=self.sid, block_id=bid, args={})
+
     def fingerprint(self):
         return tree(self.window()["layers"][0]["layout"])
 
     def assert_alive(self):
         for label, bid in self.ids.items():
-            p = api("com.superlogical.terminal.process", session_id=self.sid, block_id=bid, args={})
+            p = self.process(bid)
             self.assertEqual(p["child"]["pid"], self.pids[label])
             self.assertIsNone(p["last_exit"])
 
@@ -165,19 +185,14 @@ local _, err = rex.invoke("workspace_appearance")
 if err then error(err, 0) end
 return queued
 '''
-        queued = rex("do", "-s", self.sid, "-e", source, "--args",
-                     json.dumps({"config": str(CONFIG)}), "--json", env=self.env)
+        queued = self.lua(source)
         self.assertEqual(queued.get("client.setting.autobalance_splits"), {"value": False},
                          "client auto-balancing undoes the accordion during summary swaps")
 
     def test_rapid_focus_keeps_the_accordion_and_processes(self):
         self.action("code_tool_git", "Git")
         # A single connection avoids process startup delays between key steps.
-        source = '''local actions = {}
-assert(loadfile(rex.args.config))(function(definition)
-  actions[definition.name] = definition.run
-end)
-for _ = 1, 8 do
+        source = LOAD_ACTIONS + '''for _ = 1, 8 do
   for _, direction in ipairs({ "down", "down", "up", "up" }) do
     local window = assert(rex.session.view{}).windows[1]
     actions.workspace_focus({ session_id = rex.session_id,
@@ -186,8 +201,7 @@ for _ = 1, 8 do
 end
 return true
 '''
-        rex("do", "-s", self.sid, "-e", source, "--args",
-            json.dumps({"config": str(CONFIG)}), "--json", env=self.env)
+        self.lua(source)
         placed = self.placed()
         r = rects(self.window()["layers"][0]["layout"])
         self.assertEqual(placed["Git"], self.ids["Git"])
@@ -216,6 +230,8 @@ return true
         self.action("code_tool_yazi", "Git")
         for label, direction in [("Yazi", "left"), ("Claude", "down"), ("Codex", "right")]:
             self.action("workspace_focus", label, direction=direction)
+        # The Terminal strip Rex focused on the way must not expand afterwards.
+        time.sleep(.5)
         self.assertEqual(self.window()["focused_block_id"], self.ids["Yazi"])
         r = rects(self.window()["layers"][0]["layout"])
         self.assertAlmostEqual(r[self.ids["Yazi"]][3], .97)
@@ -274,19 +290,13 @@ return true
     def test_hidden_summary_does_no_periodic_work(self):
         self.action("code_tool_git", "Git")
         summary = self.placed()["Yazi"]
-        pid = api("com.superlogical.terminal.process", session_id=self.sid,
-                  block_id=summary, args={})["child"]["pid"]
+        pid = wait_for(lambda: self.summary_pid(summary), bool, "summary never started")
         self.action("code_tool_yazi", "Git")
         self.assertEqual(self.placed()["Yazi"], self.ids["Yazi"])
-
-        def reaped_child_cpu():
-            # cutime + cstime: CPU used by every child the summary has waited for.
-            fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
-            return int(fields[13]) + int(fields[14])
         time.sleep(1.5)
-        before = reaped_child_cpu()
+        before = reaped_child_cpu(pid)
         time.sleep(4)
-        self.assertEqual(reaped_child_cpu(), before, "a hidden summary must not poll Rex or Git")
+        self.assertEqual(reaped_child_cpu(pid), before, "a hidden summary must not poll Rex or Git")
 
     def test_help_is_generated_from_the_bindings(self):
         result = self.action("workspace_help", "Claude")
@@ -329,6 +339,88 @@ return true
         wait_for(lambda: api("session.list_blocks", session_id=self.sid)["blocks"],
                  lambda blocks: not blocks, "window close left detached tools")
 
+    def test_focus_and_expand_make_few_requests(self):
+        # Every layout or focus change wakes each summary strip, and each read
+        # or state write delays the key. Count them so they cannot creep back.
+        self.action("code_tool_git", "Git")
+        source = '''local counts = {}
+local function counting(name, fn)
+  return function(...) counts[name] = (counts[name] or 0) + 1; return fn(...) end
+end
+for _, name in ipairs({ "view", "list_blocks", "focus_block", "focus_direction",
+    "move_block", "detach_block", "resize_pane", "swap_blocks" }) do
+  rex.session[name] = counting(name, rex.session[name])
+end
+local call = rex.call
+rex.call = function(method, ...)
+  counts[method] = (counts[method] or 0) + 1
+  return call(method, ...)
+end
+-- Any read of a saved state file is a load; renaming one into place is a save.
+local state, open, rename = os.getenv("REX_WORKSPACE_STATE") .. "/", io.open, os.rename
+local function saved(path) return path:sub(1, #state) == state end
+io.open = function(path, mode)
+  if saved(path) and (mode or "r") == "r" then counts.load = (counts.load or 0) + 1 end
+  return open(path, mode)
+end
+os.rename = function(from, to)
+  if saved(to) then counts.save = (counts.save or 0) + 1 end
+  return rename(from, to)
+end
+''' + LOAD_ACTIONS + '''local result = {}
+for _, step in ipairs(rex.args.steps) do
+  counts = {}
+  actions[step.action]({ session_id = rex.session_id, block_id = step.block_id }, step.args)
+  result[#result + 1] = counts
+end
+return result
+'''
+        steps = [{"action": "workspace_focus", "block_id": self.ids["Git"], "args": {"direction": "down"}},
+                 {"action": "code_tool_yazi", "block_id": self.ids["Yazi"], "args": {}}]
+        counts = self.lua(source, steps=steps)
+        self.assertEqual(self.placed()["Yazi"], self.ids["Yazi"])
+        # The session's state file already exists, so no save lists sessions.
+        limits = [
+            # Two dividers move, Yazi and Git swap with their summaries, and focus
+            # goes straight to Yazi rather than via the strip. Both syncs share
+            # one block list.
+            {"view": 3, "list_blocks": 1, "focus_block": 1, "focus_direction": 0, "resize_pane": 2,
+             "move_block": 2, "detach_block": 2, "swap_blocks": 0, "load": 1, "save": 1,
+             "session.list": 0},
+            # Expanding the focused, expanded tool changes nothing.
+            {"view": 1, "list_blocks": 1, "focus_block": 0, "focus_direction": 0, "resize_pane": 0,
+             "move_block": 0, "detach_block": 0, "swap_blocks": 0, "load": 1, "save": 0,
+             "session.list": 0},
+        ]
+        for step, used, most in zip(steps, counts, limits):
+            for name, limit in most.items():
+                with self.subTest(action=step["action"], request=name):
+                    self.assertLessEqual(used.get(name, 0), limit)
+
+    def test_saving_forgets_closed_windows_but_not_other_sessions(self):
+        # Each session saves to its own file. Its first save also deletes the
+        # files of sessions that have ended; every save forgets its closed windows.
+        other = api("session.create", label="rex-layout-regression-other",
+                    initial_windows=[{"window_label": "other", "layout": pane("Terminal")}])
+        self.addCleanup(api, "session.destroy", session_id=other["session_id"])
+        elsewhere = api("session.view", session_id=other["session_id"])["windows"][0]["window_id"]
+        ended = "session:00000000-0000-7000-8000-000000000000"
+        entry = {"tools": {}, "history": [], "project": "/elsewhere"}
+        state = Path(self.env["REX_WORKSPACE_STATE"])
+        state.mkdir()
+        for session, window in [(other["session_id"], elsewhere),
+                                (ended, "window:00000000-0000-7000-8000-000000000002")]:
+            (state / f"{session}.json").write_text(json.dumps({"windows": {window: entry}}))
+        self.action("code_tool_git", "Git")
+        self.assertEqual({path.name for path in state.iterdir()},
+                         {f"{self.sid}.json", f"{other['session_id']}.json"})
+        mine = state / f"{self.sid}.json"
+        saved = json.loads(mine.read_text())
+        saved["windows"]["window:00000000-0000-7000-8000-000000000001"] = entry  # closed here
+        mine.write_text(json.dumps(saved))
+        self.action("workspace_resize", "Git", grow=False)
+        self.assertEqual(set(json.loads(mine.read_text())["windows"]), {self.window()["window_id"]})
+
     def test_maintenance_opens_interactive_host_tabs_and_preserves_workspace(self):
         # Substitute only the maintenance scripts: never update the real host.
         dotfiles = Path(self.tmp.name) / "src/github.com/tteggel/.dotfiles"
@@ -352,6 +444,153 @@ return true
                 self.assertEqual(self.fingerprint(), before)
                 self.assert_alive()
 
+    # Summary strips keep one Rex connection each and share Git reads: keys
+    # and background tabs must not make them start processes.
+    def summaries_shown(self, *expected):
+        placed = self.placed()
+        for label in ["Yazi", "Terminal"]:
+            wait_for(lambda: screen(self.sid, placed[label], trim=True),
+                     lambda c: label in c and all(text in c for text in expected),
+                     f"{label} summary never showed {expected}")
+        return placed
+
+    def summary_pid(self, bid):
+        """The summary program's pid. Its strip runs it in a restart loop."""
+        loop = self.process(bid)["child"]["pid"]
+        for child in Path(f"/proc/{loop}/task/{loop}/children").read_text().split():
+            try:
+                if b"summary.py" in Path(f"/proc/{child}/cmdline").read_bytes():
+                    return int(child)
+            except FileNotFoundError:
+                pass
+        return None
+
+    def git_status_runs(self):
+        """Make the tools' directory a repository that counts `git status` runs."""
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        (self.repo / "changed.txt").write_text("untracked\n")
+        log, hook = Path(self.tmp.name) / "fsmonitor.log", Path(self.tmp.name) / "fsmonitor"
+        hook.write_text(f'#!/bin/sh\necho >> "{log}"\nexit 1\n')
+        hook.chmod(0o755)
+        subprocess.run(["git", "-C", str(self.repo), "config", "core.fsmonitor", str(hook)], check=True)
+        # Git may consult the hook more than once for each status.
+        subprocess.run(["git", "--no-optional-locks", "-C", str(self.repo), "status",
+                        "--porcelain=v1", "--branch"], check=True, capture_output=True)
+        per_status = len(log.read_text().splitlines())
+        if not per_status:
+            self.skipTest("git status does not consult core.fsmonitor")
+        return lambda: len(log.read_text().splitlines()) / per_status
+
+    def test_summaries_survive_another_session_ending(self):
+        self.action("code_tool_git", "Git")
+        placed = self.summaries_shown()
+        pids = {label: self.summary_pid(placed[label]) for label in ["Yazi", "Terminal"]}
+        other = api("session.create", label="rex-summary-bystander",
+                    initial_windows=[{"window_label": "bystander", "layout": pane("Bystander")}])
+        api("session.destroy", session_id=other["session_id"])
+        time.sleep(1)
+        self.assertEqual(self.placed(), placed)
+        for label, pid in pids.items():
+            self.assertEqual(self.summary_pid(placed[label]), pid,
+                             f"{label} summary ended with another session")
+        self.assert_alive()
+
+    def test_clicking_a_strip_expands_its_tool(self):
+        self.action("code_tool_git", "Git")
+        strip = self.summaries_shown()["Yazi"]
+        # A click focuses the strip, as this does.
+        api("session.focus_block", session_id=self.sid, block_id=strip)
+        window = wait_for(self.window, lambda w: w["focused_block_id"] == self.ids["Yazi"],
+                          "focusing a strip did not expand its tool")
+        r = rects(window["layers"][0]["layout"])
+        self.assertAlmostEqual(r[self.ids["Yazi"]][3], .97)
+        self.assertAlmostEqual(r[self.placed()["Git"]][3], .015)
+        self.assert_alive()
+
+    def test_crashed_summary_restarts_and_keeps_its_tool(self):
+        self.action("code_tool_git", "Git")
+        placed = self.summaries_shown()
+        crashed = self.summary_pid(placed["Terminal"])
+        os.kill(crashed, signal.SIGKILL)
+        wait_for(lambda: self.summary_pid(placed["Terminal"]), lambda pid: pid not in (None, crashed),
+                 "a crashed summary did not start again", tries=50)
+        # An action reconciles summaries with their tools.
+        self.action("workspace_focus", "Git", direction="down")
+        self.assertEqual(self.placed()["Terminal"], placed["Terminal"],
+                         "a crashed summary's strip must stay in the layout")
+        self.assert_alive()
+
+    def test_focus_keys_start_no_processes_from_summaries(self):
+        self.action("code_tool_git", "Git")
+        placed = self.summaries_shown()
+        time.sleep(.5)
+        pids = {label: self.summary_pid(placed[label]) for label in ["Yazi", "Terminal"]}
+        before = {label: reaped_child_cpu(pid) for label, pid in pids.items()}
+        for _ in range(5):
+            self.action("workspace_focus", "Claude", direction="down")
+            self.action("workspace_focus", "Codex", direction="up")
+        time.sleep(.5)
+        self.assertEqual({label: reaped_child_cpu(pid) for label, pid in pids.items()}, before,
+                         "summaries must hear focus changes over their one connection")
+
+    def test_strips_showing_one_repository_share_git_reads(self):
+        runs = self.git_status_runs()
+        self.action("code_tool_git", "Git")
+        self.summaries_shown("1 changed")
+        start = runs()
+        time.sleep(10.5)
+        # Refreshing separately, two strips would read four or five times.
+        self.assertLessEqual(runs() - start, 3)
+
+    def test_summary_in_background_tab_reads_git_only_once_shown(self):
+        runs = self.git_status_runs()
+        self.action("code_tool_git", "Git")
+        strip = self.summaries_shown("1 changed")["Yazi"]
+        tab = self.window()["window_id"]
+        api("session.new_window", session_id=self.sid, layout=pane("Elsewhere"))
+        time.sleep(.5)
+        start = runs()
+        time.sleep(6)
+        self.assertEqual(runs(), start, "a summary in a background tab must not poll Git")
+        (self.repo / "another.txt").write_text("also untracked\n")
+        api("session.focus_window", session_id=self.sid, window_id=tab)
+        wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "2 changed" in c,
+                 "returning to the tab did not refresh Git", tries=15)
+
+    def test_summary_in_background_tab_ignores_keys(self):
+        self.action("code_tool_git", "Git")
+        pid = self.summary_pid(self.summaries_shown()["Yazi"])
+        tabs = api("session.new_window", session_id=self.sid,
+                   layout=split("vertical", .5, pane("One"), pane("Two")))["block_ids"]
+        time.sleep(1.5)
+        # In the background the summary's one child is its connection to Rex.
+        # Events arrive without it writing anything, and each request is a
+        # write. Rex's Go runtime also wakes itself with 8-byte writes.
+        watcher = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()[0]
+        def written():
+            io = dict(line.split(": ") for line in Path(f"/proc/{watcher}/io").read_text().splitlines())
+            return int(io["wchar"]), int(io["syscw"])
+        before = written()
+        for block in tabs * 5:
+            api("session.focus_block", session_id=self.sid, block_id=block)
+            time.sleep(.2)
+        time.sleep(1.5)
+        size, count = (now - then for now, then in zip(written(), before))
+        self.assertEqual(size, 8 * count, "a summary in a background tab must not read every view")
+
+    def test_summary_behind_zoomed_pane_returns_on_unzoom(self):
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        (self.repo / "changed.txt").write_text("untracked\n")
+        self.action("code_tool_git", "Git")
+        strip = self.summaries_shown("1 changed")["Yazi"]
+        api("session.zoom_block", session_id=self.sid, block_id=self.ids["Claude"], zoom=True)
+        (self.repo / "another.txt").write_text("also untracked\n")
+        # Past GIT_FRESH, so the strip cannot reuse a read from before the zoom.
+        time.sleep(1.5)
+        api("session.zoom_block", session_id=self.sid, block_id=self.ids["Claude"], zoom=False)
+        wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "2 changed" in c,
+                 "unzooming did not refresh Git", tries=15)
+
 
 class Projects(unittest.TestCase):
     def setUp(self):
@@ -365,12 +604,13 @@ class Projects(unittest.TestCase):
         self.picker = self.root / "session-picker"
         self.picker.write_text('#!/bin/bash\nif [ "$1" = --record ]; then\n'
                                f'exec bash {CONFIG.parents[2] / "scripts/session-picker.sh"} "$@"\n'
-                               'fi\nprintf "PICKER READY\\n"\nread -r\n')
+                               f'fi\nprintf "%s\\n" "$@" > {self.root / "picker-args"}\n'
+                               'printf "PICKER READY\\n"\nread -r\n')
         self.picker.chmod(0o755)
         self.env = os.environ | {
             "HOME": str(self.root), "XDG_STATE_HOME": str(self.root / "state"),
             "XDG_DATA_HOME": str(self.root / "data"), "XDG_CACHE_HOME": str(self.root / "cache"),
-            "REX_WORKSPACE_STATE": str(self.root / "workspace.json"),
+            "REX_WORKSPACE_STATE": str(self.root / "workspace"),
             "REX_WORKSPACE_SUMMARY": str(CONFIG.with_name("summary.py")),
             "REX_SESSION_PICKER": str(self.picker),
         }
@@ -454,6 +694,7 @@ assert(loadfile(%s))()
         self.assertEqual(floating["blocks"][0]["block_id"], result["block_ids"][0])
         wait_for(lambda: screen(self.sid, result["block_ids"][0]),
                  lambda c: "PICKER READY" in c, "picker did not run")
+        self.assertEqual((self.root / "picker-args").read_text().splitlines()[0], self.sid)
         api("com.superlogical.terminal.write", session_id=self.sid,
             block_id=result["block_ids"][0], args={"data": "\n"})
         wait_for(lambda: api("session.view", session_id=self.sid)["windows"][0]["layers"],

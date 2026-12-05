@@ -1,4 +1,4 @@
-{ pkgs, lib, cursor-agent, mcp, agentPermissions, work }: let
+{ pkgs, lib, cursor-agent, extraInputs, mcp, agentPermissions, work }: let
   # Cursor's CLI agent runs only in work repositories, on the work login,
   # so it has one config directory. Facts below
   # are from cursor-agent 2026.11.22's bundle.
@@ -33,7 +33,7 @@ in {
   # CURSOR_CONFIG_DIR pins cli-config.json and permissions.json to ~/.cursor,
   # beside mcp.json and rules/, which Cursor always reads from there. Without
   # it they would move to ~/.config/cursor if XDG_CONFIG_HOME were ever set.
-  wrapper = { extraInputs ? [ ] }: pkgs.writeShellApplication {
+  wrapper = pkgs.writeShellApplication {
     name = "cursor-agent";
     runtimeInputs = [ cursor-agent ] ++ extraInputs;
     text = ''

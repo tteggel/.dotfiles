@@ -26,7 +26,6 @@ in {
   '';
 
   programs.rex.config = ../config/rex/init.lua;
-  xdg.configFile."rex/summary.py".source = ../config/rex/summary.py;
 
   home.packages = [
     (pkgs.writeShellApplication {
@@ -34,15 +33,15 @@ in {
       runtimeInputs = [ rex pkgs.fzf pkgs.zoxide pkgs.gh pkgs.git ];
       text = builtins.readFile ../scripts/session-picker.sh;
     })
+    # Collapsed tool strips run this from config/rex/init.lua, with its own
+    # Python, Rex and Git. -P keeps the script's directory, /nix/store, off
+    # sys.path: imports would list the whole store, and a strip closed during
+    # that slower start would leave its hidden tool running. Each redraw
+    # flushes, so Python needs no -u.
     (pkgs.writeShellApplication {
-      name = "code-session";
-      runtimeInputs = [ rex ];
-      text = builtins.readFile ../scripts/code-session.sh;
-    })
-    (pkgs.writeShellApplication {
-      name = "command-palette";
-      runtimeInputs = [ rex ];
-      text = builtins.readFile ../scripts/command-palette.sh;
+      name = "rex-summary";
+      runtimeInputs = [ rex pkgs.git ];
+      text = ''exec ${lib.getExe pkgs.python3} -P ${../config/rex/summary.py} "$@"'';
     })
   ];
 

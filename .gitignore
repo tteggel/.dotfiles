@@ -2,8 +2,6 @@
 .bash_profile
 .bashrc
 .profile
-.zprofile
-.zshrc
 .gitconfig
 .gitmodules
 .ripgreprc

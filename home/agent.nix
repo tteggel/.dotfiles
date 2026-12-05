@@ -1,253 +1,54 @@
-{ config, pkgs, inputs, lib, ... }: let
-  flakeInputs = lib.filterAttrs (_: lib.isType "flake") inputs;
-  llm-agents = inputs.llm-agents.packages.x86_64-linux;
-  mcp = import ./mcp.nix { inherit pkgs lib; };
-  agentDirenv = import ./agent-direnv.nix { inherit pkgs; };
-  codex-cfg = import ./codex.nix { inherit lib; };
-  agentPermissions = import ./agent-permissions.nix { inherit lib; };
-  work = import ./work.nix { inherit pkgs lib; };
-  claude-cfg = import ./claude.nix {
-    inherit pkgs lib mcp agentDirenv agentPermissions work;
-    inherit (llm-agents) claude-code;
+# The yoloixos sandbox user: the shared base and agents, and a first-login
+# flow that clones one repository with a fine-grained token.
+{ pkgs, lib, ... }: let
+  gh-sandbox-token = pkgs.writeShellApplication {
+    name = "gh-sandbox-token";
+    runtimeInputs = [ pkgs.jq ];
+    text = builtins.readFile ../scripts/gh-sandbox-token.sh;
   };
-  cursor-cfg = import ./cursor.nix {
-    inherit pkgs lib mcp agentPermissions work;
-    inherit (llm-agents) cursor-agent;
-  };
-  grok-cfg = import ./grok.nix { inherit lib grok; inherit (mcp) servers; };
-  entirePlugins = import ./entire-plugins.nix { inherit pkgs lib; };
-  # Picks the personal or work login by directory; see home/claude.nix.
-  claude = claude-cfg.wrapper { };
-  codex = pkgs.writeShellApplication {
-    name = "codex";
-    # agentDirenv.bash first: Codex runs commands with the first bash on PATH.
-    runtimeInputs = [ agentDirenv.bash llm-agents.codex ];
-    text = ''exec codex ${lib.concatStringsSep " " (mcp.codexArgs ++ codex-cfg.configArgs)} "$@"'';
-  };
-  # Work repositories only; see home/cursor.nix.
-  cursor-agent = cursor-cfg.wrapper { };
-  agy = llm-agents.antigravity-cli;
-  grok = llm-agents.grok;
-  # llm-agents builds only cmd/entire, but upstream releases also ship
-  # git-remote-entire, the git remote helper for entire:// URLs.
-  entire = llm-agents.entire.overrideAttrs (old: {
-    subPackages = old.subPackages ++ [ "./cmd/git-remote-entire" ];
-  });
-  open-browser = pkgs.writeShellApplication {
-    name = "open-browser";
-    text = builtins.readFile ../scripts/open-browser.sh;
-  };
-  # Tools that exec `xdg-open` directly (ignoring $BROWSER) get a working one.
-  # runtimeInputs pins open-browser by store path, so this does not depend on
-  # the user profile being on PATH.
-  xdg-open = pkgs.writeShellApplication {
-    name = "xdg-open";
-    runtimeInputs = [ open-browser ];
-    text = builtins.readFile ../scripts/xdg-open.sh;
-  };
-  expectedDotfiles = [
-    ".cache" ".local" ".zsh_history" ".zoxide.db" ".zoxide.db.zo"
-    ".zcompdump*" ".zsh_sessions" "src"
-    ".nix-profile" ".nix-defexpr" ".nix-channels"
-    ".bashrc" ".bash_logout" ".bash_history" ".profile"
-  ];
 in {
-  imports = [ ./shell.nix ./skills.nix ];
+  imports = [ ./base.nix ./agents.nix ];
 
-  home.stateVersion = "26.05";
-
-  nix = {
-    package = lib.mkDefault pkgs.nix;
-    settings = {
-      experimental-features = [ "nix-command" "flakes" ];
-      flake-registry = "";
-      extra-substituters = [ "https://cache.numtide.com" ];
-      extra-trusted-public-keys = [ "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=" ];
-    };
-    registry = lib.mapAttrs (_: flake: {inherit flake;}) flakeInputs;
-    nixPath = lib.mapAttrsToList (n: _: "${n}=flake:${n}") flakeInputs;
-  };
-
-  home.packages = with pkgs; [
-    wget gh jq eza bat fd ripgrep fzf zoxide delta difftastic micro starship
-    lazygit yazi nodejs
-    claude
-    agy
-    codex
-    grok
-    cursor-agent
-    # From llm-agents rather than nixpkgs: the CLI moves fast and llm-agents
-    # tracks it closely (0.10.0 vs nixpkgs' 0.9.0), same as the agent CLIs.
-    entire
-    entirePlugins
-    open-browser
-    xdg-open
-    (writeShellApplication {
-      name = "zed";
-      text = builtins.readFile ../scripts/zed.sh;
-    })
-    (writeShellApplication {
+  home.packages = [
+    (pkgs.writeShellApplication {
       name = "init-yolo";
-      runtimeInputs = [ gh ];
+      runtimeInputs = [ pkgs.gh gh-sandbox-token ];
       text = builtins.readFile ../scripts/init-yolo.sh;
     })
-    (writeShellApplication {
-      name = "claude-statusline";
-      runtimeInputs = [ jq git ];
-      text = builtins.readFile ../scripts/claude-statusline.sh;
-    })
   ];
 
-  xdg.configFile."hygiene-expected-dotfiles".text = builtins.concatStringsSep "\n" expectedDotfiles + "\n";
-  xdg.configFile."starship.toml".source = ../config/starship.toml;
-  xdg.configFile."lazygit/config.yml".source = ../config/lazygit/config.yml;
+  # Tested here rather than in init-yolo, so a finished init costs no process.
+  programs.bash.initExtra = ''
+    [ -d "$HOME/.init-yolo-completed" ] || init-yolo
 
-  home.file = mcp.agyExtensionFiles // claude-cfg.files // cursor-cfg.files // {
-    ".codex/rules/gcloud-pam.rules".text = agentPermissions.codexRules;
-  };
+    if [ -f "$HOME/.config/github-token.env" ]; then
+      source "$HOME/.config/github-token.env"
+    fi
 
-  # Both Claude profiles' settings.json; see home/claude.nix.
-  home.activation.claudeSettings = lib.hm.dag.entryAfter ["linkGeneration"] claude-cfg.settingsActivation;
+    if [ -z "''${GITHUB_TOKEN-}" ]; then
+      echo -e "\033[0;33mWarning: GITHUB_TOKEN is not set. Git auth will fail.\033[0m"
+    fi
 
-  # programs.git renders ~/.config/git/config into the store, but `git config
-  # --global` -- what `git lfs install`, `gh auth setup-git` and git's own
-  # safe.directory advice all run -- writes to git's global config file, and
-  # with no ~/.gitconfig present git picks the XDG path and then cannot take
-  # its lock inside /nix/store ("could not lock config file ...: Read-only file
-  # system"). Git reads both files, so an empty ~/.gitconfig moves the write
-  # target off the symlink without hiding anything: the store file still
-  # supplies everything programs.git sets, and a key written here overrides it,
-  # visible in `git config --list --show-origin`.
-  home.activation.gitconfigSeed = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    [ -e "$HOME/.gitconfig" ] || install -m 0644 /dev/null "$HOME/.gitconfig"
-  '';
+    printf '\033[1;31m\n%s\033[0m\n' ${lib.escapeShellArg ''
+                   _       _
+       _   _  ___ | | ___ (_)_  _____  ___
+      | | | |/ _ \| |/ _ \| \ \/ / _ \/ __|
+      | |_| | (_) | | (_) | |>  < (_) \__ \
+       \__, |\___/|_|\___/|_/_/\_\___/|___/
+       |___/
+    ''}
 
-  home.activation.agyPluginImport = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    ${agy}/bin/agy plugin import gemini >/dev/null || true
-  '';
-
-  home.activation.grokMcpSeed = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    ${grok-cfg.mcpSeed}
-  '';
-
-  home.activation.agySettingsSeed = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    settings="$HOME/.gemini/antigravity-cli/settings.json"
-    if [ ! -e "$settings" ]; then
-      install -d "$(dirname "$settings")"
-      install -m 0644 ${pkgs.writeText "agy-settings.json" (builtins.toJSON {
-        enableTelemetry = false;
-        chromiumSandbox = true;
-      })} "$settings"
+    # Auto-cd into the cloned repo if it's the only thing in src
+    if [ "$PWD" = "$HOME" ] && [ -d "$HOME/src" ]; then
+      repos=("$HOME/src"/*)
+      if [ ''${#repos[@]} -eq 1 ] && [ -d "''${repos[0]}" ]; then
+        cd "''${repos[0]}"
+      fi
     fi
   '';
 
-  # Auto-review, PAM denies, no self-update or attribution; see home/cursor.nix.
-  home.activation.cursorSettings = lib.hm.dag.entryAfter ["writeBoundary"] cursor-cfg.settingsSeed;
-
-  programs.zsh = {
-    initContent = ''
-      setopt HIST_FCNTL_LOCK
-      setopt HIST_IGNORE_DUPS
-      setopt HIST_IGNORE_SPACE
-      setopt SHARE_HISTORY
-
-      export STARSHIP_CONFIG=~/.config/starship.toml
-      export COLORTERM=truecolor
-      # Grok's default reasoning effort. A GROK_CONFIG overlay rather than a
-      # config file: Grok deletes ~/.grok/managed_config.toml whenever it
-      # refreshes its model catalog, so the env is the durable slot. See
-      # home/grok.nix.
-      export GROK_CONFIG=${lib.escapeShellArg grok-cfg.envOverlay}
-      # Auto-compact at roughly 256k tokens of context, matching Codex's literal
-      # `model_auto_compact_token_limit` in home/codex.nix. Claude separately
-      # uses a 512k `autoCompactWindow` capacity. Grok takes a percentage of the
-      # model's window instead of a token count, and `[session]` is not
-      # overlay-allowlisted, so it arrives as its own env var. See home/grok.nix.
-      export GROK_AUTO_COMPACT_THRESHOLD_PERCENT=${toString grok-cfg.autoCompactThresholdPercent}
-      export BROWSER=open-browser
-      # `entire login` defaults to the OS keyring via the D-Bus Secret Service.
-      # WSL has a session bus but nothing provides org.freedesktop.secrets, so
-      # the token write fails ("The name is not activatable") and the login is
-      # thrown away. Persist to ~/.config/entire/tokens.json (0600) instead.
-      export ENTIRE_TOKEN_STORE=file
-      export MANPAGER="sh -c 'col -bx | bat -l man -p'"
-      
-      init-yolo
-
-      if [ -f "$HOME/.config/github-token.env" ]; then
-        source "$HOME/.config/github-token.env"
-      fi
-
-      if [ -z "$GITHUB_TOKEN" ]; then
-        echo -e "\033[0;33mWarning: GITHUB_TOKEN is not set. Git auth will fail.\033[0m"
-      fi
-
-      eval "$(starship init zsh)"
-
-      eval "$(fzf --zsh)"
-      eval "$(zoxide init zsh)"
-
-      # Yazi wrapper for cwd syncing
-      function yy() {
-        local tmp="$(mktemp -t "yazi-cwd.XXXXXX")"
-        yazi "$@" --cwd-file="$tmp"
-        if cwd="$(cat -- "$tmp")" && [ -n "$cwd" ] && [ "$cwd" != "$PWD" ]; then
-          builtin cd -- "$cwd"
-        fi
-        rm -f -- "$tmp"
-      }
-
-      echo -e "\033[1;31m"
-      echo "             _       _               "
-      echo " _   _  ___ | | ___ (_)_  _____  ___ "
-      echo "| | | |/ _ \\| |/ _ \\| \\ \\/ / _ \\/ __|"
-      echo "| |_| | (_) | | (_) | |>  < (_) \\__ \\"
-      echo " \__, |\___/|_|\___/|_/_/\\_\___/|___/"
-      echo " |___/                               "
-      echo -e "\033[0m"
-      
-      # Auto-cd into the cloned repo if it's the only thing in src
-      if [ "$PWD" = "$HOME" ] && [ -d "$HOME/src" ]; then
-        repos=("$HOME/src"/*)
-        if [ ''${#repos[@]} -eq 1 ] && [ -d "''${repos[0]}" ]; then
-          cd "''${repos[0]}"
-        fi
-      fi
-    '';
-  };
-
-  programs.home-manager.enable = true;
-
-  programs.direnv = {
-    enable = true;
-    nix-direnv.enable = true;
-  };
-
-  programs.git = {
-    enable = true;
-    settings = {
-      user.name = "YOLO Agent";
-      user.email = "agent@yolo.local";
-      core.fsync = "committed";
-      core.pager = "delta";
-      interactive.diffFilter = "delta --color-only";
-      delta = {
-        navigate = true;
-        side-by-side = true;
-        line-numbers = true;
-      };
-      merge.conflictstyle = "diff3";
-      diff.colorMoved = "default";
-      difftool.difftastic.cmd = ''difft "$LOCAL" "$REMOTE"'';
-      difftool.prompt = false;
-      alias = {
-        dft = "difftool -t difftastic";
-        st = "status";
-        co = "checkout";
-        br = "branch";
-        ci = "commit";
-        lg = "log --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit";
-      };
-    };
+  programs.git.settings.user = {
+    name = "YOLO Agent";
+    email = "agent@yolo.local";
   };
 }

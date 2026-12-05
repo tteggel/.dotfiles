@@ -59,16 +59,17 @@ else: sys.exit('Unexpected gh arguments: ' + repr(a))
         path.chmod(0o755)
 
     def run_picker(self, *args, **env):
-        command = ["bash", "-euo", "pipefail", str(SCRIPT), *args]
-        if args == ("--pick",): command.extend(["picker-session", "picker-client"])
-        return subprocess.run(command,
+        return subprocess.run(["bash", "-euo", "pipefail", str(SCRIPT), *args],
                               env=self.env | env, text=True, capture_output=True, timeout=15)
+
+    def pick(self, **env):
+        return self.run_picker("picker-session", "picker-client", **env)
 
     def test_recent_projects_keep_order_skip_missing_and_open_without_path_entry(self):
         older = self.home / "src/github.com/other/older"
         older.mkdir(parents=True)
         (self.state / "recent").write_text(f"{self.project}\n/missing\n{older}\n{self.project}\n")
-        result = self.run_picker("--pick")
+        result = self.pick()
         self.assertEqual(result.returncode, 0, result.stderr)
         menu = (self.home / "menus").read_text()
         self.assertLess(menu.index(str(self.project)), menu.index(str(older)))
@@ -83,7 +84,7 @@ else: sys.exit('Unexpected gh arguments: ' + repr(a))
     def test_empty_state_still_offers_github_and_clones_organization_repo(self):
         source = self.home / "source"
         subprocess.run(["git", "init", "-q", str(source)], check=True)
-        result = self.run_picker("--pick", TEST_PICK="cmd:clonegh", TEST_CLONE_SOURCE=str(source))
+        result = self.pick(TEST_PICK="cmd:clonegh", TEST_CLONE_SOURCE=str(source))
         self.assertEqual(result.returncode, 0, result.stderr)
         menu = (self.home / "menus").read_text()
         self.assertIn("Clone GitHub", menu)
@@ -99,18 +100,18 @@ else: sys.exit('Unexpected gh arguments: ' + repr(a))
     def test_existing_github_checkout_is_opened_without_recloning(self):
         target = self.home / "src/github.com/team/new-repo"
         target.mkdir(parents=True)
-        result = self.run_picker("--pick", TEST_PICK="cmd:clonegh")
+        result = self.pick(TEST_PICK="cmd:clonegh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("cwd=" + str(target), json.loads((self.home / "rex-call").read_text()))
 
     def test_cancel_does_not_open_or_record_a_project(self):
-        result = self.run_picker("--pick", TEST_CANCEL="1")
+        result = self.pick(TEST_CANCEL="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.home / "rex-call").exists())
         self.assertFalse((self.state / "recent").exists())
 
     def test_github_failure_is_visible_and_opens_no_workspace(self):
-        result = self.run_picker("--pick", TEST_PICK="cmd:clonegh", TEST_GH_FAIL="1")
+        result = self.pick(TEST_PICK="cmd:clonegh", TEST_GH_FAIL="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("authentication failed", result.stderr)
         self.assertFalse((self.home / "rex-call").exists())
@@ -123,14 +124,16 @@ else: sys.exit('Unexpected gh arguments: ' + repr(a))
         self.assertFalse((self.home / "menus").exists())
         self.assertFalse((self.home / "rex-call").exists())
 
-    def test_shell_entry_scopes_the_picker_to_its_rex_block(self):
+    def test_without_session_prints_usage_and_opens_or_records_nothing(self):
         result = self.run_picker()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads((self.home / "rex-call").read_text()),
-                         ["do", "--block", "picker-block", "code_project"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Usage: session-picker SESSION", result.stderr)
+        self.assertFalse((self.home / "rex-call").exists())
+        self.assertFalse((self.home / "menus").exists())
+        self.assertFalse((self.state / "recent").exists())
 
-    def test_shell_entry_outside_rex_leaves_other_sessions_alone(self):
-        result = self.run_picker(REX_BLOCK="")
+    def test_pick_outside_rex_leaves_other_sessions_alone(self):
+        result = self.pick(REX_BLOCK="")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Rex terminal", result.stderr)
         self.assertFalse((self.home / "rex-call").exists())

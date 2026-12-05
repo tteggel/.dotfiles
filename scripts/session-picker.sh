@@ -33,17 +33,12 @@ if [ "${1:-}" = "--record" ]; then
   exit 0
 fi
 
-# The menu runs in a floating terminal created by code_project. Shell entry
-# opens that action; recording history also works outside a Rex terminal.
+# The menu runs in the floating terminal the code_project action (Ctrl+Shift+O)
+# creates; recording history also works outside a Rex terminal.
 : "${REX_BLOCK:?Run session-picker inside a Rex terminal}"
-case "${1:-}" in
-  "") exec rex 'do' --block "$REX_BLOCK" code_project ;;
-  --pick) ;;
-  *) echo "Usage: session-picker [--pick SESSION CLIENT | --record DIR]" >&2; exit 2 ;;
-esac
 
-picker_session="${2:?Picker needs its session ID}"
-picker_client="${3:-}"
+picker_session="${1:?Usage: session-picker SESSION [CLIENT] | --record DIR}"
+picker_client="${2:-}"
 picker_client_args=()
 if [ -n "$picker_client" ]; then picker_client_args=(--client "$picker_client"); fi
 
@@ -58,22 +53,31 @@ find_project() {
   open_project "$dir"
 }
 
+list_repos() {
+  gh repo list "$@" --limit 50 --json nameWithOwner --jq '.[].nameWithOwner'
+}
+
 clone_gh_repo() {
-  local repos org_repos all_repos repo owner name target
-  repos=$(gh repo list --limit 50 --json nameWithOwner,updatedAt --jq 'sort_by(.updatedAt) | reverse | .[].nameWithOwner' 2>&1) || {
-    echo "Failed to fetch repos: $repos" >&2
+  local lists own all_repos repo target
+  # The user's own repositories and one request per organization, all at once;
+  # the menu is sorted anyway.
+  lists=$(mktemp -d)
+  list_repos > "$lists/.own" 2>&1 &
+  own=$!
+  for org in $(gh org list 2>/dev/null); do
+    list_repos "$org" > "$lists/$org" 2>/dev/null &
+  done
+  if ! wait "$own"; then
+    wait
+    echo "Failed to fetch repos: $(cat "$lists/.own")" >&2
     echo "Check 'gh auth status'" >&2
+    rm -rf "$lists"
     read -r -n 1 </dev/tty || true
     return 1
-  }
-
-  org_repos=""
-  for org in $(gh org list 2>/dev/null); do
-    org_repos="$org_repos
-$(gh repo list "$org" --limit 50 --json nameWithOwner,updatedAt --jq 'sort_by(.updatedAt) | reverse | .[].nameWithOwner' 2>/dev/null)"
-  done
-
-  all_repos=$(printf '%s\n%s' "$repos" "$org_repos" | sed '/^$/d' | sort -u)
+  fi
+  wait
+  all_repos=$(cat "$lists"/.own "$lists"/* 2>/dev/null | sed '/^$/d' | sort -u || true)
+  rm -rf "$lists"
 
   if [ -z "$all_repos" ]; then
     echo "No repos found." >&2
@@ -83,34 +87,21 @@ $(gh repo list "$org" --limit 50 --json nameWithOwner,updatedAt --jq 'sort_by(.u
 
   repo=$(echo "$all_repos" | fzf --prompt="GitHub repo> " --height="100%" --reverse) || return 0
 
-  owner=$(dirname "$repo")
-  name=$(basename "$repo")
-  target="$SRC_ROOT/$owner/$name"
-
-  if [ -d "$target" ]; then
-    open_project "$target"
-  else
-    mkdir -p "$SRC_ROOT/$owner"
-    gh repo clone "$repo" "$target" || return 1
-    open_project "$target"
-  fi
+  # git creates the owner directory.
+  target="$SRC_ROOT/$repo"
+  [ -d "$target" ] || gh repo clone "$repo" "$target" || return 1
+  open_project "$target"
 }
 
 clone_remote() {
-  local url name target
+  local url target
   printf "Remote URL: "
   read -r url </dev/tty || true
   [ -z "$url" ] && return 1
 
-  name=$(basename "$url" .git)
-  target="$HOME/src/$name"
-
-  if [ -d "$target" ]; then
-    open_project "$target"
-  else
-    git clone "$url" "$target" || return 1
-    open_project "$target"
-  fi
+  target="$HOME/src/$(basename "$url" .git)"
+  [ -d "$target" ] || git clone "$url" "$target" || return 1
+  open_project "$target"
 }
 
 entries=""

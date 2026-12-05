@@ -6,8 +6,8 @@
   };
 in {
   # The BookCreator repos have converged on one toolchain, so it lives here
-  # rather than in a devshell per repo. Node 24, Firebase and gcloud come from
-  # home.nix.
+  # rather than in a devshell per repo. Node 24 comes from base.nix, Firebase
+  # and gcloud from home.nix.
   home.packages = with pkgs; [
     # Without its own node, Yarn Classic runs under the first node on PATH.
     # The repos whose engines still say ^22 (node-api-notifications,
@@ -42,12 +42,12 @@ in {
     lefthook
   ];
 
-  programs.zsh.envExtra = ''
+  home.sessionVariables = {
     # docker-daemon's socket
-    export DOCKER_HOST="''${DOCKER_HOST:-unix://''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock}"
+    DOCKER_HOST = "\${DOCKER_HOST:-unix://\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock}";
     # Every Playwright in the repos is 1.63.0; see the playwright-web-flake
     # input in flake.nix.
-    export PLAYWRIGHT_BROWSERS_PATH=${playwrightBrowsers}
-    export PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true
-  '';
+    PLAYWRIGHT_BROWSERS_PATH = "${playwrightBrowsers}";
+    PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+  };
 }

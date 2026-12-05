@@ -10,7 +10,9 @@ and `yoloixos`, a restricted agent sandbox. Rex is the development workspace.
   and checks.
 - `nixos/` — OS configuration, WSL bootstrap, networking, isolation, and managed
   agent policies.
-- `home/home.nix`, `home/agent.nix` — personal and sandbox user environments.
+- `home/home.nix`, `home/agent.nix` — personal and sandbox user environments,
+  both built on `home/base.nix` (shell, Git, Nix, CLI tools) and
+  `home/agents.nix` (coding agents, skills, MCP and their settings).
 - `home/rex.nix` — Rex service, workspace helpers, Windows loader installation,
   and configuration reloads on activation.
 - `config/rex/` — native workspace actions, bindings, Windows forwarding loader,
@@ -18,7 +20,6 @@ and `yoloixos`, a restricted agent sandbox. Rex is the development workspace.
 - `config/` — shell prompt, editor/tool settings, and Windows configuration.
 - `scripts/` — shell applications packaged with `writeShellApplication`.
 - `tests/` — Rex maintenance, picker, live workspace, and agent policy checks.
-- `templates/` — development flake templates.
 
 ## Deploying changes
 
@@ -41,13 +42,12 @@ Shell logins open normally. Rex runs as a personal user service, accessed from
 the Windows app. `config/rex/init.lua` owns workspace actions and keybindings;
 its binding table also generates Ctrl+Shift+/ help.
 
-- `session-picker` opens the Rex project picker. It offers recent projects,
-  local directory search, GitHub/URL cloning, and Rex session switching.
-  History lives in `$XDG_STATE_HOME/session-picker/recent` (default
+- `session-picker` is the Rex project picker behind Ctrl+Shift+O. It offers
+  recent projects, local directory search, GitHub/URL cloning, and Rex session
+  switching. History lives in `$XDG_STATE_HOME/session-picker/recent` (default
   `~/.local/state/session-picker/recent`).
-- `code-session` opens the Rex coding workspace. Work repositories use Cursor
-  instead of Codex; agents start fresh, and existing project tabs keep running.
-- `command-palette` opens Rex's native palette.
+- The coding workspace (Ctrl+Alt+Shift+T) uses Cursor instead of Codex in work
+  repositories; agents start fresh, and existing project tabs keep running.
 - `work-dir` (`home/work.nix`) identifies repositories under
   `~/src/github.com/bookcreator/` and `~/src/github.com/KamiHQ/`.
 - `claude` (`home/claude.nix`) selects work or personal credentials by directory.
@@ -57,11 +57,18 @@ its binding table also generates Ctrl+Shift+/ help.
 - `wsl-spawn` imports and launches a fresh seed distro.
 - `zed` and `open-browser` launch Windows applications from WSL.
 
-Zsh uses Starship, Zoxide, fzf, and terminal titles showing `repo:branch`.
+The login shell is bash, the shell agents write and run commands in, with
+Starship, Zoxide and fzf. Environment variables are Home Manager session
+variables, which every login shell loads, including the ones Rex starts pane
+commands through.
 `EDITOR` / `VISUAL` use Helix; `MANPAGER` uses bat. `NODE_OPTIONS` preloads
 `config/node/ipv4-listen.js` so host-less Node listeners bind IPv4; see the
 README's WSL networking section. Agent wrappers load direnv without relying
-on an interactive prompt hook.
+on an interactive prompt hook (`home/agent-direnv.nix`), and cache each load
+for 30 minutes in `$XDG_RUNTIME_DIR/agent-direnv` (`/tmp/agent-direnv-$UID`
+inside Codex's sandbox). Changes to `.envrc` or watched files such as
+`flake.lock`, `direnv allow`/`deny` and `direnv reload` still reload, so a
+devshell's shellHook runs on a reload rather than before every agent command.
 
 `home/bookcreator.nix` supplies the shared BookCreator toolchain: Yarn Classic
 (using the first `node` on PATH), pnpm, a JRE for Firebase emulators, node-gyp
@@ -75,7 +82,8 @@ use `nix shell nixpkgs#nodejs_22`.
 - `nix build .#checks.x86_64-linux.rex-scripts` runs isolated maintenance and
   project-picker tests.
 - `python3 tests/rex-workspace.py` exercises the running Rex server using
-  disposable sessions, preserving existing workspaces.
+  disposable sessions, preserving existing workspaces. Its Git-refresh checks
+  need the Windows Rex app connected.
 - `nix build .#checks.x86_64-linux.agent-permissions` checks managed agent
   policies and the Google Cloud SDK.
 

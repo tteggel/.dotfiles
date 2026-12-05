@@ -1,8 +1,6 @@
 {
   inputs,
-  outputs,
   lib,
-  config,
   pkgs,
   ...
 }: let
@@ -14,9 +12,9 @@
 in {
   imports = [ ./common.nix ];
 
+  wsl.defaultUser = "seed";
   networking.hostName = "seed";
 
-  programs.zsh.enable = lib.mkForce false;
   services.openssh.enable = lib.mkForce false;
 
   users.users.seed = {

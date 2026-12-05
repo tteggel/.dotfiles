@@ -1,12 +1,18 @@
 {
   inputs,
-  outputs,
   lib,
   config,
-  pkgs,
   ...
 }: {
-  imports = [ ./agent-permissions.nix ];
+  imports = [
+    inputs.nixos-wsl.nixosModules.default
+    inputs.home-manager.nixosModules.home-manager
+    ./agent-permissions.nix
+  ];
+
+  system.stateVersion = "25.05";
+  wsl.enable = true;
+  wsl.interop.register = true;
 
   nixpkgs = {
     config = {
@@ -15,27 +21,19 @@
   };
 
   nix = let
-    flakeInputs = lib.filterAttrs (_: lib.isType "flake") inputs;
+    shared = import ./nix-settings.nix { inherit lib inputs; };
   in {
-    settings = {
-      experimental-features = [ "nix-command" "flakes" ];
-      flake-registry = "";
-      extra-substituters = [ "https://cache.numtide.com" ];
-      extra-trusted-public-keys = [ "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=" ];
-      nix-path = lib.mapAttrsToList (n: _: "${n}=flake:${n}") flakeInputs;
-    };
+    settings = shared.settings // { nix-path = shared.nixPath; };
     channel.enable = false;
-
-    registry = lib.mapAttrs (_: flake: {inherit flake;}) flakeInputs;
+    inherit (shared) registry;
   };
 
-  programs.zsh.enable = true;
   programs.nix-ld.enable = true;
 
   home-manager.useGlobalPkgs = true;
   home-manager.useUserPackages = true;
   home-manager.backupFileExtension = "backup";
-  home-manager.extraSpecialArgs = { inherit inputs outputs; };
+  home-manager.extraSpecialArgs = { inherit inputs; };
 
   services.openssh = {
     enable = true;

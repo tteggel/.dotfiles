@@ -1,13 +1,11 @@
 {
-  inputs,
-  outputs,
   lib,
-  config,
   pkgs,
   ...
 }: {
   imports = [ ./common.nix ];
 
+  wsl.defaultUser = "agent";
   networking.hostName = "yoloixos";
 
   wsl.wslConf.automount.enabled = lib.mkForce false;
@@ -17,7 +15,7 @@
   users.users = {
     agent = {
       isNormalUser = true;
-      shell = pkgs.zsh;
+      shell = pkgs.bashInteractive;
       linger = true;
     };
   };

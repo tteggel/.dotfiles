@@ -19,13 +19,12 @@
     mcpServers = servers;
   });
 
-  codexInline = srv: let
-    jsonArr = xs: "[${lib.concatMapStringsSep "," builtins.toJSON xs}]";
-  in "command=${builtins.toJSON srv.command},args=${jsonArr srv.args},startup_timeout_ms=60000";
+  # A JSON array is also a TOML array.
+  codexInline = srv:
+    "command=${builtins.toJSON srv.command},args=${builtins.toJSON srv.args},startup_timeout_ms=60000";
 
-  codexArgs = lib.mapAttrsToList
-    (name: srv: "-c 'mcp_servers.${name}={${codexInline srv}}'")
-    servers;
+  # `-c` overrides for home/codex.nix.
+  codexConfig = lib.mapAttrsToList (name: srv: "mcp_servers.${name}={${codexInline srv}}") servers;
 
   agyExtensionFiles = lib.listToAttrs (lib.mapAttrsToList
     (name: srv: lib.nameValuePair
@@ -33,5 +32,5 @@
       { text = builtins.toJSON { inherit name; version = "1.0.0"; mcpServers.${name} = srv; }; })
     servers);
 in {
-  inherit servers claudeMcpConfig cursorMcpConfig codexArgs agyExtensionFiles;
+  inherit servers claudeMcpConfig cursorMcpConfig codexConfig agyExtensionFiles;
 }
