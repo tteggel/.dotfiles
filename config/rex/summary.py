@@ -528,14 +528,39 @@ class Directory:
             pass
 
 
-# Drawing. A segment is a priority and its variants, longest first, each a
-# list of (text, SGR) spans. Too wide a line shortens, then leaves out, the
-# least important segment, then the next, and cuts what is left.
+# Drawing, to look like the Starship prompt: powerline blocks in its order and
+# colours. A segment is a priority, the block it goes in, and its variants,
+# longest first, each a list of (text, SGR attributes) spans. Too wide a line
+# shortens, then leaves out, the least important segment, then the next, and
+# cuts what is left.
 
-RESET = "\x1b[0m"
-BOLD, DIM, RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN = "1", "2", "31", "32", "33", "34", "35", "36"
-BRANCH, BELL = "", ""
+RESET, BOLD = "\x1b[0m", "1"
+BELL, CAP, SEPARATOR = "", "", ""
 GAP = "  "
+# The prompt's blocks, left to right, and the Starship modules whose colours
+# each takes, in order of preference.
+BLOCKS = {
+    "identity": ["os", "username"],
+    "directory": ["directory"],
+    "git": ["git_branch", "git_status"],
+    "activity": ["nodejs", "python", "rust", "golang", "c", "java"],
+    "details": ["gcloud", "kubernetes", "docker_context", "conda", "time"],
+}
+# Palette colours a block takes on to say something: waiting or failed, done,
+# or an unseen notification.
+TONES = {"red": "color_red", "green": "color_green", "purple": "color_purple"}
+# Directory settings as Starship's defaults, then this prompt's colours, for
+# when starship.toml is missing or leaves something out.
+PROMPT = {"truncation_length": 3, "truncate_to_repo": True, "truncation_symbol": "",
+          "home_symbol": "~", "substitutions": {}}
+LOOK = PROMPT | {
+    "identity": ("38;2;40;44;52", "48;2;209;154;102"), "directory": ("38;2;40;44;52", "48;2;229;192;123"),
+    "git": ("38;2;40;44;52", "48;2;86;182;194"), "activity": ("38;2;40;44;52", "48;2;97;175;239"),
+    "details": ("38;2;171;178;191", "48;2;62;68;81"), "red": "48;2;224;108;117",
+    "green": "48;2;152;195;121", "purple": "48;2;198;120;221", "branch_symbol": "",
+}
+ANSI = ["black", "red", "green", "yellow", "blue", "purple", "cyan", "white"]
+ATTRIBUTES = {"bold", "italic", "underline", "dimmed", "inverted", "blink", "hidden", "strikethrough", "none"}
 
 
 def width(text):
@@ -544,6 +569,65 @@ def width(text):
 
 def span_width(spans):
     return sum(width(text) for text, _ in spans)
+
+
+def color(value, palette, ground):
+    """The SGR for a Starship colour (a palette name, #rrggbb, 0-255 or an ANSI
+    name) as a foreground (ground "3") or background ("4"), or None."""
+    for _ in range(3):
+        value = palette.get(value, value)
+    value = str(value).strip().lower()
+    if re.fullmatch(r"#[0-9a-f]{6}", value):
+        return f"{ground}8;2;" + ";".join(str(int(value[i:i + 2], 16)) for i in (1, 3, 5))
+    if value.isdigit() and int(value) < 256:
+        return f"{ground}8;5;{value}"
+    name = value.removeprefix("bright-").replace("magenta", "purple")
+    if name in ANSI:
+        prefix = ("9" if ground == "3" else "10") if value.startswith("bright-") else ground
+        return f"{prefix}{ANSI.index(name)}"
+    return None
+
+
+def module_colors(module, palette):
+    """A module's foreground and background, from its style and the styles in its format."""
+    fg = bg = None
+    for style in [module.get("style", "")] + re.findall(r"\]\(([^)]*)\)", module.get("format", "")):
+        for token in style.split():
+            if token.startswith("bg:"):
+                bg = color(token[3:], palette, "4") or bg
+            elif token.startswith("fg:"):
+                fg = color(token[3:], palette, "3") or fg
+            elif token not in ATTRIBUTES and not token.startswith("$"):
+                fg = color(token, palette, "3") or fg
+    return fg, bg
+
+
+def prompt_look():
+    """The Starship prompt's directory settings and colours, from starship.toml."""
+    path = os.environ.get("STARSHIP_CONFIG") or os.path.expanduser("~/.config/starship.toml")
+    try:
+        with open(path, "rb") as f:
+            config = tomllib.load(f)
+    except (OSError, ValueError):
+        config = {}
+    palette = config.get("palettes", {}).get(config.get("palette"), {})
+    directory = config.get("directory", {})
+    look = dict(LOOK, **{key: directory[key] for key in PROMPT if key in directory})
+    for block, modules in BLOCKS.items():
+        for name in modules:
+            fg, bg = module_colors(config.get(name, {}), palette)
+            if bg:
+                look[block] = (fg or LOOK[block][0], bg)
+                break
+    for tone, name in TONES.items():
+        look[tone] = color(name, palette, "4") or LOOK[tone]
+    look["branch_symbol"] = config.get("git_branch", {}).get("symbol", LOOK["branch_symbol"]).strip()
+    return look
+
+
+def as_foreground(background):
+    """The SGR drawing a background colour as a foreground, for a separator."""
+    return "9" + background[3:] if background.startswith("10") else "3" + background[1:]
 
 
 def human_size(size):
@@ -560,22 +644,6 @@ def duration(seconds):
     if seconds < 3600:
         return f"{seconds // 60}m"
     return f"{seconds // 3600}h{seconds % 3600 // 60:02d}m"
-
-
-# Directories show as the Starship prompt's directory module shows them, with
-# its settings from starship.toml, or Starship's defaults without one.
-PROMPT = {"truncation_length": 3, "truncate_to_repo": True, "truncation_symbol": "",
-          "home_symbol": "~", "substitutions": {}}
-
-
-def prompt_settings():
-    path = os.environ.get("STARSHIP_CONFIG") or os.path.expanduser("~/.config/starship.toml")
-    try:
-        with open(path, "rb") as f:
-            directory = tomllib.load(f).get("directory", {})
-    except (OSError, ValueError):
-        directory = {}
-    return {key: directory.get(key, default) for key, default in PROMPT.items()}
 
 
 def short_path(cwd, home, root, prompt=PROMPT):
@@ -622,38 +690,37 @@ def headline(records):
 
 
 def status_segment(record, alerted):
+    """The status text, and the tone its block takes."""
     state = record.get("state") if record else None
     progress = record.get("progress") if record else None
     if state == "working":
-        text, color = "● working", YELLOW
+        text, tone = "● working", None
     elif state == "blocked":
-        text, color = "▲ " + WAITING.get(record.get("kind"), "blocked"), RED
+        text, tone = "▲ " + WAITING.get(record.get("kind"), "blocked"), "red"
     elif state == "error":
-        text, color = "✗ error", RED
+        text, tone = "✗ error", "red"
     elif state == "done":
-        text, color = "✓ done", GREEN
+        text, tone = "✓ done", "green"
     elif alerted:
-        text, color = "✓ finished", GREEN
+        text, tone = "✓ finished", "green"
     else:
-        return None
+        return None, None
     if progress is not None:
         text += f" {progress}%"
-    sgr = f"{BOLD};{color}" if alerted else color
-    return [[(text, sgr)], [(text[0], sgr)]]
+    attributes = BOLD if alerted else ""
+    return [[(text, attributes)], [(text[0], attributes)]], tone
 
 
-def git_segment(info):
+def git_segment(info, symbol):
+    """Branch, any operation, then changes in the order Starship lists them."""
     if info is None:
         return None
-    head = [(f"{BRANCH} {info['branch'] or '@' + (info['oid'] or 'initial')}", MAGENTA)]
-    if info.get("operation"):
-        head.append((" " + info["operation"], f"{BOLD};{RED}"))
-    marks = [(f"⇡{info['ahead']}", CYAN, info["ahead"]), (f"⇣{info['behind']}", CYAN, info["behind"]),
-             (f"={info['conflicts']}", RED, info["conflicts"]), (f"+{info['staged']}", GREEN, info["staged"]),
-             (f"!{info['modified']}", YELLOW, info["modified"]), (f"?{info['untracked']}", DIM, info["untracked"]),
-             (f"${info['stash']}", DIM, info["stash"])]
-    full = head + [(" " + text, sgr) for text, sgr, count in marks if count]
-    return [full, head] if full != head else [head]
+    head = " ".join(filter(None, [symbol, info["branch"] or "@" + (info["oid"] or "initial"),
+                                  info.get("operation")]))
+    marks = [("=", info["conflicts"]), ("$", info["stash"]), ("!", info["modified"]), ("+", info["staged"]),
+             ("?", info["untracked"]), ("⇡", info["ahead"]), ("⇣", info["behind"])]
+    full = " ".join([head] + [f"{mark}{count}" for mark, count in marks if count])
+    return [[(full, "")], [(head, "")]] if full != head else [[(head, "")]]
 
 
 def directory_segment(measure):
@@ -662,31 +729,32 @@ def directory_segment(measure):
     dirs, files = measure["dirs"], measure["files"]
     counts = f"{dirs} dir{'s' * (dirs != 1)}, {files} file{'s' * (files != 1)}"
     if measure.get("size") is None:
-        return [[(counts, DIM)]]
+        return [[(counts, "")]]
     size = ("" if measure.get("complete") else "≥") + human_size(measure["size"])
-    return [[(f"{counts}, {size}", DIM)], [(size, DIM)]]
+    return [[(f"{counts}, {size}", "")], [(size, "")]]
 
 
 def alert_segments(alerts):
     """The unseen alerts' own text; a status alert brightens the status instead."""
-    note, style = alerts.get("notification"), f"{BOLD};{YELLOW}"
+    note = alerts.get("notification")
     if isinstance(note, dict):
         text = ": ".join(filter(None, [clean(note.get("title") or ""), clean(note.get("body") or "")])) or "notification"
         short = f"{text[:24]}…" if len(text) > 25 else text
-        return [[[(f"{BELL} {text}", style)], [(f"{BELL} {short}", style)], [(BELL, style)]]]
+        return [[[(f"{BELL} {text}", "")], [(f"{BELL} {short}", "")], [(BELL, "")]]]
     if alerts.get("bell"):
-        return [[[(f"{BELL} bell", style)], [(BELL, style)]]]
+        return [[[(f"{BELL} bell", "")], [(BELL, "")]]]
     return []
 
 
-def alert_color(alerts, record):
+def alert_tone(alerts, record):
+    """The tone the name's block takes while alerts wait to be seen."""
     if not alerts:
         return None
     if alerts.get("status") and record and record.get("state") in ("blocked", "error"):
-        return RED
+        return "red"
     if alerts.get("notification") or alerts.get("bell"):
-        return YELLOW
-    return GREEN
+        return "purple"
+    return "green"
 
 
 def informative(title, name, cwd):
@@ -711,21 +779,52 @@ def understand(process, report):
 
 
 def segments(s, now):
-    """The strip's segments, left to right, as (priority, variants) pairs.
+    """The strip's segments as (priority, block, variants), and the tones
+    blocks take, as {block: tone}.
 
     s holds what the strip knows: its label, the tool's process and reports,
-    Git status, and the measure of a file manager's directory. now is the
-    time, in seconds since the epoch, that a command's running time ends."""
-    process, report = s.get("process") or {}, s.get("report") or {}
+    Git status, the measure of a file manager's directory, and the prompt's
+    look. now is the time, in seconds since the epoch, that a command's
+    running time ends."""
+    process, report, look = s.get("process") or {}, s.get("report") or {}, s.get("look") or LOOK
     fg = process.get("foreground") or process.get("child") or {}
     alerts = report.get("alerts") if isinstance(report.get("alerts"), dict) else {}
     named, record, timed = understand(process, report)
     name, cwd = named or s["label"], fg.get("cwd", "")
-    out = [(100, [[(name, BOLD)]] + ([[(name.split()[0], BOLD)]] if " " in name else []))]
-    out += [(95, segment) for segment in alert_segments(alerts)]
-    status = status_segment(record, bool(alerts.get("status")))
+    tones = {"identity": alert_tone(alerts, record)}
+    out = [(100, "identity", [[(name, BOLD)]] + ([[(name.split()[0], BOLD)]] if " " in name else []))]
+    out += [(95, "identity", segment) for segment in alert_segments(alerts)]
+    status, tones["activity"] = status_segment(record, bool(alerts.get("status")))
     if status:
-        out.append((90, status))
+        out.append((90, "activity", status))
+    if process.get("last_exit") is not None:
+        code = process["last_exit"]["exit_code"]
+        out.append((92, "activity", [[(f"exited {code}", "")]]))
+        tones["activity"] = tones["activity"] or ("red" if code else None)
+    progress = report.get("progress")
+    if isinstance(progress, dict) and not (record and record.get("progress") is not None):
+        state = progress.get("state")
+        text = {"set": f"{progress.get('progress', 0)}%", "indeterminate": "busy",
+                "pause": "paused", "error": "failed"}.get(state)
+        if text:
+            out.append((85, "activity", [[(text, "")]]))
+            tones["activity"] = tones["activity"] or ("red" if state == "error" else None)
+    found = sorted({p.get("port") for p in as_list(report.get("ports")) if isinstance(p, dict) and p.get("port")})
+    if found:
+        listed = " ".join(f":{port}" for port in found[:3]) + (f" +{len(found) - 3}" if len(found) > 3 else "")
+        out.append((80, "activity", [[(listed, "")], [(f":{found[0]}", "")]]))
+    started = reported_at(timed) if timed else None
+    if started is not None and now - started >= 10:
+        out.append((40, "activity", [[(duration(now - started), "")]]))
+    if cwd:
+        root = (s.get("git") or {}).get("root")
+        out.append((50, "directory", [[(path, "")] for path in short_path(cwd, process.get("home", ""), root, look)]))
+    directory = directory_segment(s.get("directory"))
+    if directory:
+        out.append((70, "directory", directory))
+    git = git_segment(s.get("git"), look["branch_symbol"])
+    if git:
+        out.append((60, "git", git))
     detail = ": ".join(filter(None, [(record or {}).get("title"), (record or {}).get("msg")]))
     title = report.get("title") or {}
     if not detail and isinstance(title, dict) and (title.get("owner") or {}).get("pid") == fg.get("pid") \
@@ -733,35 +832,20 @@ def segments(s, now):
         detail = title["title"]
     if detail:
         detail = clean(detail).strip()
-        out.append((55, [[(detail, "")]] + ([[(detail[:23] + "…", "")]] if len(detail) > 24 else [])))
-    progress = report.get("progress")
-    if isinstance(progress, dict) and not (record and record.get("progress") is not None):
-        state = progress.get("state")
-        text = {"set": f"{progress.get('progress', 0)}%", "indeterminate": "busy",
-                "pause": "paused", "error": "failed"}.get(state)
-        if text:
-            out.append((85, [[(text, RED if state == "error" else YELLOW)]]))
-    found = sorted({p.get("port") for p in as_list(report.get("ports")) if isinstance(p, dict) and p.get("port")})
-    if found:
-        listed = " ".join(f":{port}" for port in found[:3]) + (f" +{len(found) - 3}" if len(found) > 3 else "")
-        out.append((80, [[(listed, CYAN)], [(f":{found[0]}", CYAN)]]))
-    started = reported_at(timed) if timed else None
-    if started is not None and now - started >= 10:
-        out.append((40, [[(duration(now - started), DIM)]]))
-    if process.get("last_exit") is not None:
-        code = process["last_exit"]["exit_code"]
-        out.append((92, [[(f"exited {code}", RED if code else DIM)]]))
-    if cwd:
-        root = (s.get("git") or {}).get("root")
-        paths = short_path(cwd, process.get("home", ""), root, s.get("prompt") or PROMPT)
-        out.append((50, [[(path, BLUE)] for path in paths]))
-    directory = directory_segment(s.get("directory"))
-    if directory:
-        out.append((70, directory))
-    git = git_segment(s.get("git"))
-    if git:
-        out.append((60, git))
-    return out
+        out.append((55, "details", [[(detail, "")]] + ([[(detail[:23] + "…", "")]] if len(detail) > 24 else [])))
+    return out, {block: tone for block, tone in tones.items() if tone}
+
+
+def arrange(chosen):
+    """The chosen (block, spans) grouped into blocks, in the prompt's order."""
+    return [(block, [spans for b, spans in chosen if b == block]) for block in BLOCKS
+            if any(b == block for b, _ in chosen)]
+
+
+def line_width(chosen):
+    """Columns used: the opening cap, and each block's padding, content and separator."""
+    return 1 + sum(3 + sum(span_width(spans) for spans in contents) + width(GAP) * (len(contents) - 1)
+                   for _, contents in arrange(chosen))
 
 
 def fit(parts, room):
@@ -769,37 +853,49 @@ def fit(parts, room):
     chosen = [0] * len(parts)
     kept = [True] * len(parts)
     def total():
-        used = [span_width(parts[i][1][chosen[i]]) for i in range(len(parts)) if kept[i]]
-        return sum(used) + width(GAP) * max(0, len(used) - 1)
+        return line_width([(parts[i][1], parts[i][2][chosen[i]]) for i in range(len(parts)) if kept[i]])
     # Least important first, each shortens and then goes before the next is touched.
     for i in sorted(range(len(parts)), key=lambda i: (parts[i][0], -i)):
-        while total() > room and chosen[i] + 1 < len(parts[i][1]):
+        while total() > room and chosen[i] + 1 < len(parts[i][2]):
             chosen[i] += 1
         if total() > room and parts[i][0] < 100:
             kept[i] = False
         if total() <= room:
             break
-    return [parts[i][1][chosen[i]] for i in range(len(parts)) if kept[i]]
+    return [(parts[i][1], parts[i][2][chosen[i]]) for i in range(len(parts)) if kept[i]]
 
 
-def render(parts, columns, mark=None):
-    """One line of at most columns - 1 cells: an alert mark, then the segments."""
-    room = max(1, columns - 1)
-    line = [("● " if mark else "  ", mark or "")]
-    for k, spans in enumerate(fit(parts, room - 2)):
-        if k:
-            line.append((GAP, ""))
-        line.extend(spans)
+def cut(spans, columns):
+    """Spans holding at most columns cells, the last cut with an ellipsis."""
+    if span_width(spans) <= columns:
+        return spans
     out, used = [], 0
-    for text, sgr in line:
+    for text, attributes in spans:
         piece = ""
         for c in text:
-            if used + width(c) > room:
+            if used + width(c) > columns - 1:
                 break
             piece, used = piece + c, used + width(c)
-        if piece:
-            out.append(f"\x1b[{sgr}m{piece}{RESET}" if sgr else piece)
-    return "".join(out)
+        out.append((piece, attributes))
+    return out + [("…", "")]
+
+
+def render(parts, tones, columns, look=LOOK):
+    """One line of at most columns - 1 cells, drawn as the prompt draws its blocks."""
+    room = max(1, columns - 1)
+    blocks = arrange(fit(parts, room))
+    if line_width([(b, spans) for b, contents in blocks for spans in contents]) > room:
+        # Only the name is left, and it is too long: cut it.
+        blocks = [(blocks[0][0], [cut(blocks[0][1][0], max(1, room - 4))])]
+    colors = [(look[block][0], look[tones[block]] if tones.get(block) else look[block][1]) for block, _ in blocks]
+    out = f"{RESET}\x1b[{as_foreground(colors[0][1])}m{CAP}"
+    for i, (_, contents) in enumerate(blocks):
+        fg, bg = colors[i]
+        text = GAP.join("".join(f"\x1b[{a}m{t}\x1b[22m" if a else t for t, a in spans) for spans in contents)
+        out += f"\x1b[0;{fg};{bg}m {text} "
+        after = f";{colors[i + 1][1]}" if i + 1 < len(blocks) else ""
+        out += f"\x1b[0;{as_foreground(bg)}{after}m{SEPARATOR}"
+    return out + RESET
 
 
 def main():
@@ -845,7 +941,7 @@ def main():
     pending = b""
     visible = focused = attached = False
     process, report, git, read_at = {}, {}, None, None
-    prompt = prompt_settings()
+    look = prompt_look()
     directory, browsing = Directory(wake_w), False
 
     def foreground():
@@ -853,13 +949,12 @@ def main():
         return process.get("foreground") or process.get("child") or {}
 
     def draw():
-        state = {"label": label, "process": process, "report": report, "git": git, "prompt": prompt,
+        state = {"label": label, "process": process, "report": report, "git": git, "look": look,
                  "directory": directory.measure if browsing else None}
-        alerts = report.get("alerts") if isinstance(report.get("alerts"), dict) else {}
-        mark = alert_color(alerts, understand(process, report)[1])
+        parts, tones = segments(state, time.time())
         columns = shutil.get_terminal_size((80, 1)).columns
         # No newline or wrapping: one summary line, regardless of pane height.
-        sys.stdout.write('\x1b[?25l\x1b[?7l\x1b[H\x1b[2J' + render(segments(state, time.time()), columns, mark))
+        sys.stdout.write('\x1b[?25l\x1b[?7l\x1b[H\x1b[2J' + render(parts, tones, columns, look))
         sys.stdout.flush()
 
     while True:

@@ -24,7 +24,8 @@ SGR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def plain(line):
-    return SGR.sub("", line)
+    """The text of a line, with its powerline cap and separators as < and >."""
+    return SGR.sub("", line).replace(summary.CAP, "<").replace(summary.SEPARATOR, ">")
 
 
 def stamp(seconds_ago):
@@ -33,9 +34,20 @@ def stamp(seconds_ago):
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t % 1 * 1e9):09d}Z"
 
 
-def strip(columns=200, **state):
+def drawn(columns=200, **state):
     state.setdefault("label", "Terminal")
-    return plain(summary.render(summary.segments(state, time.time()), columns))
+    parts, tones = summary.segments(state, time.time())
+    return summary.render(parts, tones, columns, state.get("look") or summary.LOOK)
+
+
+def strip(columns=200, **state):
+    return plain(drawn(columns, **state))
+
+
+def block(look, name, tone=None):
+    """The SGR that starts a block in a look's colours, or a tone's."""
+    fg, bg = look[name]
+    return f"\x1b[0;{fg};{look[tone] if tone else bg}m"
 
 
 ZSH = {"pid": 10, "name": "zsh", "argv0": "-zsh", "cwd": "/home/u/src/app"}
@@ -81,16 +93,14 @@ class Naming(unittest.TestCase):
                     "updated_at": stamp(125), "owner": {"pid": 10, "name": "zsh"}}]
         line = strip(process={"foreground": npm, "ancestors": [ZSH], "home": "/home/u"},
                      report={"records": records})
-        self.assertTrue(line.startswith("  pnpm dev  "), line)
-        self.assertIn("2m", line)
-        self.assertIn("~/src/app", line)
+        self.assertEqual(line, "< pnpm dev > ~/src/app > 2m >")
 
     def test_an_idle_shell_shows_its_label_and_last_command(self):
         records = [{"id": "command", "state": "error", "title": "npm test", "msg": "exit 1",
                     "updated_at": stamp(3), "owner": {"pid": 10, "name": "zsh"}}]
-        line = strip(label="Terminal 2", process={"foreground": ZSH, "child": ZSH},
+        line = strip(label="Terminal 2", process={"foreground": ZSH, "child": ZSH, "home": "/home/u"},
                      report={"records": records})
-        self.assertTrue(line.startswith("  Terminal 2  ✗ error  npm test: exit 1"), line)
+        self.assertEqual(line, "< Terminal 2 > ~/src/app > ✗ error > npm test: exit 1 >")
 
     def test_a_programs_own_report_is_its_status(self):
         claude = {"pid": 20, "name": ".claude-wrapped", "argv0": "claude", "cwd": "/w"}
@@ -98,16 +108,17 @@ class Naming(unittest.TestCase):
                     "updated_at": stamp(1), "owner": {"pid": 20, "name": ".claude-wrapped"}}]
         report = {"records": records, "alerts": {"status": True},
                   "title": {"title": "Summary row", "owner": {"pid": 20}}}
-        line = summary.render(summary.segments({"label": "Claude", "process": {"foreground": claude},
-                                                "report": report}, time.time()), 200,
-                              summary.alert_color(report["alerts"], records[0]))
-        self.assertTrue(plain(line).startswith("● claude  ▲ needs permission  Summary row  /w"), plain(line))
-        self.assertTrue(line.startswith(f"\x1b[{summary.RED}m●"), "a waiting program's alert is red")
+        line = drawn(label="Claude", process={"foreground": claude}, report=report)
+        self.assertEqual(plain(line), "< claude > /w > ▲ needs permission > Summary row >")
+        # Waiting for someone unseen turns the name red, and waiting turns the status red.
+        self.assertIn(block(summary.LOOK, "identity", "red") + " \x1b[1mclaude", line)
+        self.assertIn(block(summary.LOOK, "activity", "red") + " \x1b[1m▲", line)
 
     def test_unseen_alerts_show_their_text(self):
-        line = strip(process={"foreground": ZSH},
+        line = drawn(process={"foreground": ZSH},
                      report={"alerts": {"notification": {"title": "", "body": "Build finished"}}})
-        self.assertIn("Build finished", line)
+        self.assertTrue(plain(line).startswith(f"< Terminal  {summary.BELL} Build finished >"), plain(line))
+        self.assertIn(block(summary.LOOK, "identity", "purple"), line)
         self.assertIn("bell", strip(process={"foreground": ZSH}, report={"alerts": {"bell": True}}))
 
     def test_titles_that_repeat_the_program_or_directory_are_left_out(self):
@@ -136,11 +147,11 @@ class Git(unittest.TestCase):
 
     def test_segment_shortens_to_the_branch(self):
         info = summary.parse_git(self.STATUS) | {"operation": "rebase"}
-        full, short = (plain("".join(text for text, _ in v)) for v in summary.git_segment(info))
-        self.assertEqual(full, f"{summary.BRANCH} main rebase ⇡2 ⇣1 =1 +2 !2 ?2 $3")
-        self.assertEqual(short, f"{summary.BRANCH} main rebase")
+        full, short = ("".join(text for text, _ in v) for v in summary.git_segment(info, "B"))
+        self.assertEqual(full, "B main rebase =1 $3 !2 +2 ?2 ⇡2 ⇣1")
+        self.assertEqual(short, "B main rebase")
         detached = summary.parse_git("# branch.oid 0123456789\n# branch.head (detached)\n")
-        self.assertEqual(summary.git_segment(detached | {"operation": None})[0][0][0], f"{summary.BRANCH} @0123456")
+        self.assertEqual(summary.git_segment(detached | {"operation": None}, "")[0][0][0], "@0123456")
 
     def test_reads_a_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -156,25 +167,26 @@ class Layout(unittest.TestCase):
                  "git": {"branch": "main", "oid": None, "ahead": 1, "behind": 0, "staged": 0, "modified": 3,
                          "untracked": 0, "conflicts": 0, "stash": 0, "operation": None}}
         wide = strip(**state)
-        self.assertEqual(wide, f"  Terminal  ~/src/app  {summary.BRANCH} main ⇡1 !3")
-        for columns in range(8, len(wide) + 2):
+        self.assertEqual(wide, f"< Terminal > ~/src/app > {summary.LOOK['branch_symbol']} main !3 ⇡1 >")
+        for columns in range(7, len(wide) + 2):
             with self.subTest(columns=columns):
                 line = strip(columns, **state)
                 self.assertLessEqual(summary.width(line), columns - 1)
-                self.assertTrue(line.startswith("  Term"), line)
-        self.assertEqual(strip(24, **state), f"  Terminal  {summary.BRANCH} main")
+                self.assertTrue(line.startswith("< T"), line)
+        self.assertEqual(strip(24, **state), f"< Terminal > {summary.LOOK['branch_symbol']} main >")
+        self.assertEqual(strip(10, **state), "< Term… >")
 
     def test_less_important_segments_go_before_more_important_ones_shorten(self):
         claude = {"pid": 20, "name": "claude", "argv0": "claude", "cwd": "/home/u/src/app"}
         report = {"records": [{"state": "blocked", "kind": "permission", "owner": {"pid": 20}}],
                   "title": {"title": "A long conversation title", "owner": {"pid": 20}}}
         process = {"foreground": claude, "home": "/home/u"}
-        prompt = summary.PROMPT | {"truncation_symbol": "…/"}
-        self.assertEqual(strip(66, label="Claude", process=process, report=report, prompt=prompt),
-                         "  claude  ▲ needs permission  A long conversation title  …/app")
+        look = summary.LOOK | {"truncation_symbol": "…/"}
+        self.assertEqual(strip(70, label="Claude", process=process, report=report, look=look),
+                         "< claude > …/app > ▲ needs permission > A long conversation title >")
         # The directory and then the title go before the status shortens.
-        self.assertEqual(strip(44, label="Claude", process=process, report=report),
-                         "  claude  ▲ needs permission")
+        self.assertEqual(strip(44, label="Claude", process=process, report=report, look=look),
+                         "< claude > ▲ needs permission >")
 
     def test_directory_paths_follow_the_prompt(self):
         prompt = summary.PROMPT | {"truncation_symbol": "…/", "substitutions": {"src": "S"}}
@@ -197,18 +209,32 @@ class Layout(unittest.TestCase):
             with self.subTest(cwd=args[0]):
                 self.assertEqual(summary.short_path(*args, prompt), expected)
 
-    def test_prompt_settings_come_from_starship(self):
+    def test_the_look_comes_from_starship(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp, "starship.toml")
-            config.write_text('[directory]\ntruncation_length = 2\ntruncation_symbol = "…/"\n'
-                              '[directory.substitutions]\n"src" = "S"\n')
+            config.write_text(
+                'palette = "mine"\n[palettes.mine]\ndark = "#010203"\nsky = "#0a0b0c"\ncolor_red = "red"\n'
+                '[directory]\ntruncation_length = 2\ntruncation_symbol = "…/"\nstyle = "fg:dark bg:sky"\n'
+                '[directory.substitutions]\n"src" = "S"\n'
+                '[git_branch]\nsymbol = "G "\nstyle = "bg:bright-green"\n'
+                'format = "[[ $symbol $branch ](fg:dark bg:bright-green)]($style)"\n'
+                '[nodejs]\nstyle = "bold purple"\n[python]\nstyle = "bg:33"\n')
             old = os.environ.get("STARSHIP_CONFIG")
             os.environ["STARSHIP_CONFIG"] = str(config)
             try:
-                self.assertEqual(summary.prompt_settings(), summary.PROMPT | {
-                    "truncation_length": 2, "truncation_symbol": "…/", "substitutions": {"src": "S"}})
+                look = summary.prompt_look()
+                self.assertEqual({key: look[key] for key in summary.PROMPT},
+                                 {"truncation_length": 2, "truncate_to_repo": True, "truncation_symbol": "…/",
+                                  "home_symbol": "~", "substitutions": {"src": "S"}})
+                self.assertEqual(look["directory"], ("38;2;1;2;3", "48;2;10;11;12"))
+                self.assertEqual(look["git"], ("38;2;1;2;3", "102"))
+                self.assertEqual(look["branch_symbol"], "G")
+                # A module without a background leaves the block to the next module, then the default.
+                self.assertEqual(look["activity"], (summary.LOOK["activity"][0], "48;5;33"))
+                self.assertEqual(look["identity"], summary.LOOK["identity"])
+                self.assertEqual((look["red"], look["green"]), ("41", summary.LOOK["green"]))
                 os.environ["STARSHIP_CONFIG"] = str(Path(tmp, "missing.toml"))
-                self.assertEqual(summary.prompt_settings(), summary.PROMPT)
+                self.assertEqual(summary.prompt_look(), summary.LOOK)
             finally:
                 if old is None:
                     os.environ.pop("STARSHIP_CONFIG")

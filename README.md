@@ -192,15 +192,18 @@ and paste retain Rex's native Windows behavior outside lock.
   named from Rex's process details, such as an interpreter's script. Programs'
   own reports show too: OSC 7501 status (Claude Code working or waiting for
   permission), OSC 9;4 progress, desktop notifications and bells, listening
-  ports, and a title that says more than the program and directory. A `●`
-  marks alerts (a notification, a bell, or a status that waits, fails or ends
-  work) that arrived while nobody could see the tool, until it is next seen
-  with the app attached. Each strip also shows the directory, shortened as
-  the Starship prompt shortens it (its `[directory]` settings in
-  `starship.toml`, then fewer directories in a narrow strip), and Git: branch,
+  ports, and a title that says more than the program and directory. Alerts
+  that arrived while nobody could see the tool (a notification, a bell, or a
+  status that waits, fails or ends work) colour the name's block until the
+  tool is next seen with the app attached. Each strip also shows the
+  directory, shortened as the Starship prompt shortens it (its `[directory]`
+  settings, then fewer directories in a narrow strip), and Git: branch,
   upstream distance, changes by kind, stashes and any rebase or merge; a file
   manager's strip counts the directory's entries and its disk usage, measured
-  in a thread for at most half a second. A strip redraws when its tool's
+  in a thread for at most half a second. The strip is drawn as the prompt's
+  powerline blocks, in their order and in the colours `starship.toml` gives
+  its modules and palette, without running Starship, whose own Git read
+  strips could not share. A strip redraws when its tool's
   directory, program or reports change. While it is in the active tab and the
   Rex app is attached, it re-reads Git status and the directory every five
   seconds, and strips showing one repository share each Git read
