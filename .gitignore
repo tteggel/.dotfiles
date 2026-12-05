@@ -24,3 +24,7 @@
 # Nix build results
 result
 result-*
+
+# Python bytecode from running the tests
+__pycache__/
+*.pyc
