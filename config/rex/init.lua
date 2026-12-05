@@ -1519,6 +1519,8 @@ action{
     set("titlebar_mode", "compact")
     set("show_window_controls", false)
     set("pane_header_visibility", "never")
+    -- Strips centre their row in this, and are sized for it (summary.py).
+    set("pane_padding_y", 4)
     for _, button in ipairs({ "split_right", "split_down", "float", "maximize", "minimize", "close" }) do
       set("pane_buttons." .. button, false)
     end

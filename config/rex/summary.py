@@ -598,7 +598,12 @@ class Directory:
             pass
 
 
-# Fitting. Rex sizes splits as shares of the window, not in rows.
+# Fitting. Rex sizes splits as shares of the window, not in rows. A strip is
+# a text row and the pane's padding above and below it (pane_padding_y in
+# windows-config.ini, scaled with the screen like the font), with a little
+# to spare for the dividers.
+ROW_SHARE = 1.6
+
 
 def strip_height(fit):
     """The share of the window that holds one text row and a pane's padding,
@@ -609,26 +614,28 @@ def strip_height(fit):
             isinstance(fit.get(key), (int, float)) and fit[key] > 0 for key in ("rows", "cell", "height")):
         return None
     window = fit["rows"] * fit["cell"] / fit["height"]
-    return round((fit["cell"] + math.ceil(fit["cell"] / 5)) / window, 4)
+    return round(math.ceil(fit["cell"] * ROW_SHARE) / window, 4)
 
 
 def refit(fit):
-    """The height to fit the strips to, if they are too short for a row, or
-    taller than one by a quarter; otherwise None."""
+    """The height to fit the strips to, if they are too short for their row
+    and padding, or a tenth too tall, which would push the row off centre;
+    otherwise None."""
     needed = strip_height(fit)
-    if needed is None or needed >= .25 or needed * .95 <= fit.get("strip", 0) <= needed * 1.25:
+    if needed is None or needed >= .25 or needed * .95 <= fit.get("strip", 0) <= needed * 1.1:
         return None
     return needed
 
 
-# Drawing, to look like the Starship prompt: powerline blocks in its order and
-# colours. A segment is a priority, the block it goes in, and its variants,
-# longest first, each a list of (text, SGR attributes) spans. Too wide a line
-# shortens, then leaves out, the least important segment, then the next, and
-# cuts what is left.
+# Drawing, in the Starship prompt's powerline blocks, order and colours, as a
+# status line: the blocks start at the left edge, and the prompt's darkest
+# block colour fills the rest of the width. A segment is a priority, the
+# block it goes in, and its variants, longest first, each a list of (text,
+# SGR attributes) spans. Too wide a line shortens, then leaves out, the
+# least important segment, then the next, and cuts what is left.
 
 RESET, BOLD = "\x1b[0m", "1"
-BELL, CAP, SEPARATOR = "", "", ""
+BELL, SEPARATOR = "", ""
 GAP = "  "
 # The prompt's blocks, left to right, and the Starship modules whose colours
 # each takes, in order of preference.
@@ -651,6 +658,7 @@ LOOK = PROMPT | {
     "git": ("38;2;40;44;52", "48;2;86;182;194"), "activity": ("38;2;40;44;52", "48;2;97;175;239"),
     "details": ("38;2;171;178;191", "48;2;62;68;81"), "red": "48;2;224;108;117",
     "green": "48;2;152;195;121", "purple": "48;2;198;120;221", "branch_symbol": "",
+    "fill": "48;2;40;44;52",
 }
 ANSI = ["black", "red", "green", "yellow", "blue", "purple", "cyan", "white"]
 ATTRIBUTES = {"bold", "italic", "underline", "dimmed", "inverted", "blink", "hidden", "strikethrough", "none"}
@@ -714,8 +722,16 @@ def prompt_look():
                 break
     for tone, name in TONES.items():
         look[tone] = color(name, palette, "4") or LOOK[tone]
+    # The prompt's last block, the time, is its darkest.
+    look["fill"] = module_colors(config.get("time", {}), palette)[1] or LOOK["fill"]
     look["branch_symbol"] = config.get("git_branch", {}).get("symbol", LOOK["branch_symbol"]).strip()
     return look
+
+
+def as_hex(background):
+    """A 24-bit background SGR as #rrggbb, or None."""
+    match = re.fullmatch(r"48;2;(\d+);(\d+);(\d+)", background)
+    return "#" + "".join(f"{int(c):02x}" for c in match.groups()) if match else None
 
 
 def as_foreground(background):
@@ -936,9 +952,9 @@ def arrange(chosen):
 
 
 def line_width(chosen):
-    """Columns used: the opening cap, and each block's padding, content and separator."""
-    return 1 + sum(3 + sum(span_width(spans) for spans in contents) + width(GAP) * (len(contents) - 1)
-                   for _, contents in arrange(chosen))
+    """Columns used: each block's padding, content and separator."""
+    return sum(3 + sum(span_width(spans) for spans in contents) + width(GAP) * (len(contents) - 1)
+               for _, contents in arrange(chosen))
 
 
 def fit(parts, room):
@@ -974,21 +990,22 @@ def cut(spans, columns):
 
 
 def render(parts, tones, columns, look=LOOK):
-    """One line of at most columns - 1 cells, drawn as the prompt draws its blocks."""
-    room = max(1, columns - 1)
+    """One line, columns cells wide: the blocks, then the fill."""
+    room = max(4, columns)
     blocks = arrange(fit(parts, room))
     if line_width([(b, spans) for b, contents in blocks for spans in contents]) > room:
         # Only the name is left, and it is too long: cut it.
-        blocks = [(blocks[0][0], [cut(blocks[0][1][0], max(1, room - 4))])]
+        blocks = [(blocks[0][0], [cut(blocks[0][1][0], room - 3)])]
     colors = [(look[block][0], look[tones[block]] if tones.get(block) else look[block][1]) for block, _ in blocks]
-    out = f"{RESET}\x1b[{as_foreground(colors[0][1])}m{CAP}"
+    out = RESET
     for i, (_, contents) in enumerate(blocks):
         fg, bg = colors[i]
         text = GAP.join("".join(f"\x1b[{a}m{t}\x1b[22m" if a else t for t, a in spans) for spans in contents)
         out += f"\x1b[0;{fg};{bg}m {text} "
-        after = f";{colors[i + 1][1]}" if i + 1 < len(blocks) else ""
-        out += f"\x1b[0;{as_foreground(bg)}{after}m{SEPARATOR}"
-    return out + RESET
+        after = colors[i + 1][1] if i + 1 < len(blocks) else look["fill"]
+        out += f"\x1b[0;{as_foreground(bg)};{after}m{SEPARATOR}"
+    used = line_width([(b, spans) for b, contents in blocks for spans in contents])
+    return out + f"\x1b[0;{look['fill']}m" + " " * max(0, columns - used) + RESET
 
 
 def main():
@@ -1040,6 +1057,10 @@ def main():
     process, report, git, read_at = {}, {}, None, None
     look = prompt_look()
     directory, browsing = Directory(wake_w), False
+    # The fill is the terminal's background too, so the pane's padding above
+    # and below the row can take it (fill_with_program_colors).
+    if background := as_hex(look["fill"]):
+        sys.stdout.write(f"\x1b]11;{background}\x1b\\")
 
     def foreground():
         """The tool's foreground process, or its shell when nothing runs in front."""

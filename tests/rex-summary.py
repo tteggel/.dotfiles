@@ -25,7 +25,7 @@ SGR = re.compile(r"\x1b\[[0-9;]*m")
 
 def plain(line):
     """The text of a line, with its powerline cap and separators as < and >."""
-    return SGR.sub("", line).replace(summary.CAP, "<").replace(summary.SEPARATOR, ">")
+    return SGR.sub("", line).replace(summary.SEPARATOR, ">")
 
 
 def stamp(seconds_ago):
@@ -41,7 +41,8 @@ def drawn(columns=200, **state):
 
 
 def strip(columns=200, **state):
-    return plain(drawn(columns, **state))
+    """A strip's text, without the fill after its blocks."""
+    return plain(drawn(columns, **state)).rstrip()
 
 
 def block(look, name, tone=None):
@@ -93,14 +94,14 @@ class Naming(unittest.TestCase):
                     "updated_at": stamp(125), "owner": {"pid": 10, "name": "zsh"}}]
         line = strip(process={"foreground": npm, "ancestors": [ZSH], "home": "/home/u"},
                      report={"records": records})
-        self.assertEqual(line, "< pnpm dev > ~/src/app > 2m >")
+        self.assertEqual(line, " pnpm dev > ~/src/app > 2m >")
 
     def test_an_idle_shell_shows_its_label_and_last_command(self):
         records = [{"id": "command", "state": "error", "title": "npm test", "msg": "exit 1",
                     "updated_at": stamp(3), "owner": {"pid": 10, "name": "zsh"}}]
         line = strip(label="Terminal 2", process={"foreground": ZSH, "child": ZSH, "home": "/home/u"},
                      report={"records": records})
-        self.assertEqual(line, "< Terminal 2 > ~/src/app > ✗ error > npm test: exit 1 >")
+        self.assertEqual(line, " Terminal 2 > ~/src/app > ✗ error > npm test: exit 1 >")
 
     def test_a_programs_own_report_is_its_status(self):
         claude = {"pid": 20, "name": ".claude-wrapped", "argv0": "claude", "cwd": "/w"}
@@ -109,7 +110,7 @@ class Naming(unittest.TestCase):
         report = {"records": records, "alerts": {"status": True},
                   "title": {"title": "Summary row", "owner": {"pid": 20}}}
         line = drawn(label="Claude", process={"foreground": claude}, report=report)
-        self.assertEqual(plain(line), "< claude > /w > ▲ needs permission > Summary row >")
+        self.assertEqual(plain(line).rstrip(), " claude > /w > ▲ needs permission > Summary row >")
         # Waiting for someone unseen turns the name red, and waiting turns the status red.
         self.assertIn(block(summary.LOOK, "identity", "red") + " \x1b[1mclaude", line)
         self.assertIn(block(summary.LOOK, "activity", "red") + " \x1b[1m▲", line)
@@ -117,7 +118,7 @@ class Naming(unittest.TestCase):
     def test_unseen_alerts_show_their_text(self):
         line = drawn(process={"foreground": ZSH},
                      report={"alerts": {"notification": {"title": "", "body": "Build finished"}}})
-        self.assertTrue(plain(line).startswith(f"< Terminal  {summary.BELL} Build finished >"), plain(line))
+        self.assertTrue(plain(line).startswith(f" Terminal  {summary.BELL} Build finished >"), plain(line))
         self.assertIn(block(summary.LOOK, "identity", "purple"), line)
         self.assertIn("bell", strip(process={"foreground": ZSH}, report={"alerts": {"bell": True}}))
 
@@ -167,14 +168,17 @@ class Layout(unittest.TestCase):
                  "git": {"branch": "main", "oid": None, "ahead": 1, "behind": 0, "staged": 0, "modified": 3,
                          "untracked": 0, "conflicts": 0, "stash": 0, "operation": None}}
         wide = strip(**state)
-        self.assertEqual(wide, f"< Terminal > ~/src/app > {summary.LOOK['branch_symbol']} main !3 ⇡1 >")
-        for columns in range(7, len(wide) + 2):
+        self.assertEqual(wide, f" Terminal > ~/src/app > {summary.LOOK['branch_symbol']} main !3 ⇡1 >")
+        for columns in range(5, len(wide) + 2):
             with self.subTest(columns=columns):
-                line = strip(columns, **state)
-                self.assertLessEqual(summary.width(line), columns - 1)
-                self.assertTrue(line.startswith("< T"), line)
-        self.assertEqual(strip(24, **state), f"< Terminal > {summary.LOOK['branch_symbol']} main >")
-        self.assertEqual(strip(10, **state), "< Term… >")
+                # The blocks start at the left edge, and the fill reaches the right.
+                line = drawn(columns, **state)
+                self.assertEqual(summary.width(plain(line)), columns)
+                self.assertTrue(line.endswith(f"\x1b[0;{summary.LOOK['fill']}m" + " " * (columns - len(plain(line).rstrip()))
+                                              + summary.RESET), repr(line[-40:]))
+                self.assertTrue(plain(line).startswith(" T"), plain(line))
+        self.assertEqual(strip(24, **state), f" Terminal > {summary.LOOK['branch_symbol']} main >")
+        self.assertEqual(strip(10, **state), " Termin… >")
 
     def test_less_important_segments_go_before_more_important_ones_shorten(self):
         claude = {"pid": 20, "name": "claude", "argv0": "claude", "cwd": "/home/u/src/app"}
@@ -182,11 +186,12 @@ class Layout(unittest.TestCase):
                   "title": {"title": "A long conversation title", "owner": {"pid": 20}}}
         process = {"foreground": claude, "home": "/home/u"}
         look = summary.LOOK | {"truncation_symbol": "…/"}
-        self.assertEqual(strip(70, label="Claude", process=process, report=report, look=look),
-                         "< claude > …/app > ▲ needs permission > A long conversation title >")
+        # A column short of the whole line, the directory shortens.
+        self.assertEqual(strip(69, label="Claude", process=process, report=report, look=look),
+                         " claude > …/app > ▲ needs permission > A long conversation title >")
         # The directory and then the title go before the status shortens.
         self.assertEqual(strip(44, label="Claude", process=process, report=report, look=look),
-                         "< claude > ▲ needs permission >")
+                         " claude > ▲ needs permission >")
 
     def test_directory_paths_follow_the_prompt(self):
         prompt = summary.PROMPT | {"truncation_symbol": "…/", "substitutions": {"src": "S"}}
@@ -218,7 +223,8 @@ class Layout(unittest.TestCase):
                 '[directory.substitutions]\n"src" = "S"\n'
                 '[git_branch]\nsymbol = "G "\nstyle = "bg:bright-green"\n'
                 'format = "[[ $symbol $branch ](fg:dark bg:bright-green)]($style)"\n'
-                '[nodejs]\nstyle = "bold purple"\n[python]\nstyle = "bg:33"\n')
+                '[nodejs]\nstyle = "bold purple"\n[python]\nstyle = "bg:33"\n'
+                '[time]\nformat = "[[ $time ](fg:sky bg:dark)]($style)"\n')
             old = os.environ.get("STARSHIP_CONFIG")
             os.environ["STARSHIP_CONFIG"] = str(config)
             try:
@@ -229,6 +235,10 @@ class Layout(unittest.TestCase):
                 self.assertEqual(look["directory"], ("38;2;1;2;3", "48;2;10;11;12"))
                 self.assertEqual(look["git"], ("38;2;1;2;3", "102"))
                 self.assertEqual(look["branch_symbol"], "G")
+                # The time's block fills the strip, and is its terminal's background.
+                self.assertEqual(look["fill"], "48;2;1;2;3")
+                self.assertEqual(summary.as_hex(look["fill"]), "#010203")
+                self.assertIsNone(summary.as_hex("42"))
                 # A module without a background leaves the block to the next module, then the default.
                 self.assertEqual(look["activity"], (summary.LOOK["activity"][0], "48;5;33"))
                 self.assertEqual(look["identity"], summary.LOOK["identity"])
@@ -253,14 +263,15 @@ class Fitting(unittest.TestCase):
             with self.subTest(screen=screen):
                 window = screen["rows"] * screen["cell"] / screen["height"]
                 rows = summary.strip_height(screen) * window / screen["cell"]
-                self.assertTrue(1.15 < rows < 1.25, rows)
-        self.assertEqual(summary.strip_height(self.MONITOR), .0161)
-        self.assertEqual(summary.strip_height(self.LAPTOP), .0306)
+                # A row, padding above and below it, and a little to spare.
+                self.assertTrue(1.55 < rows < 1.7, rows)
+        self.assertEqual(summary.strip_height(self.MONITOR), .0217)
+        self.assertEqual(summary.strip_height(self.LAPTOP), .0408)
 
     def test_strips_refit_only_when_a_row_fits_them_badly(self):
         needed = summary.strip_height(self.LAPTOP)
-        for strip, expected in [(needed, None), (needed * .96, None), (needed * 1.2, None),
-                                (.015, needed), (needed * 1.3, needed)]:
+        for strip, expected in [(needed, None), (needed * .96, None), (needed * 1.05, None),
+                                (.015, needed), (needed * 1.15, needed)]:
             with self.subTest(strip=strip):
                 self.assertEqual(summary.refit(self.LAPTOP | {"strip": strip}), expected)
         # Without a screen's measurement, or in a tiny window, strips stay.

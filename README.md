@@ -200,10 +200,12 @@ and paste retain Rex's native Windows behavior outside lock.
   settings, then fewer directories in a narrow strip), and Git: branch,
   upstream distance, changes by kind, stashes and any rebase or merge; a file
   manager's strip counts the directory's entries and its disk usage, measured
-  in a thread for at most half a second. The strip is drawn as the prompt's
-  powerline blocks, in their order and in the colours `starship.toml` gives
-  its modules and palette, without running Starship, whose own Git read
-  strips could not share. A strip redraws when its tool's
+  in a thread for at most half a second. The strip is a status line in the
+  prompt's powerline blocks, in their order and in the colours
+  `starship.toml` gives its modules and palette: the blocks start at the
+  left edge, and the prompt's darkest block colour (its time's) fills the
+  rest of the width and is the strip's terminal background. It does not run
+  Starship, whose own Git read strips could not share. A strip redraws when its tool's
   directory, program or reports change. While it is in the active tab and the
   Rex app is attached, it re-reads Git status and the directory every five
   seconds, and strips showing one repository share each Git read
@@ -215,7 +217,9 @@ and paste retain Rex's native Windows behavior outside lock.
   the tallest pane's rows and cell height, and when the strips have been too
   short for a row, or a quarter too tall, for half a second, as after moving
   the window to a laptop's screen, it asks `workspace_fit` to make every
-  strip there one row (and a little padding) tall. The largest open tool in
+  strip there 1.6 rows tall: its row, centred in the 4 px pane padding
+  (`pane_padding_y`, set in `config/rex/windows-config.ini` and by the
+  workspace appearance action), and a little to spare. The largest open tool in
   each accordion makes up the difference, and new workspaces in the session
   start at that height.
 - Focusing or expanding a collapsed tool takes space from the largest tool,

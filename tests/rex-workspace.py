@@ -263,13 +263,13 @@ class Workspace(unittest.TestCase):
         # A laptop: 38 rows of 20 px fill .97 of the window, so a row needs a
         # bigger share of it. The strips grow, and Git gives them the space.
         screen_with(38, 20)
-        fitted([.9388, .0306, .0306])
+        fitted([.9184, .0408, .0408])
         # A 4K monitor gives the space back.
         screen_with(73, 19)
-        fitted([.9688, .0156, .0156])
+        fitted([.959, .0205, .0205])
         # Later edits keep the fitted height.
         self.action("code_tool_yazi", "Git")
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.0156, .9688, .0156])
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.0205, .959, .0205])
         self.assert_alive()
 
     def test_focus_does_not_erase_manual_heights(self):
