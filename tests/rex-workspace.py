@@ -123,6 +123,27 @@ class Workspace(unittest.TestCase):
     def fingerprint(self):
         return tree(self.window()["layers"][0]["layout"])
 
+    def assert_round_trip(self, action, label, forward, back, steps=25):
+        """`steps` forward actions, then as many back, restore every divider. A
+        step that changes nothing round-trips too, so the first must change it."""
+        before = self.fingerprint()
+        self.action(action, label, **forward)
+        self.assertNotEqual(self.fingerprint(), before, f"{action} {forward} on {label} changed nothing")
+        for _ in range(steps - 1):
+            self.action(action, label, **forward)
+        for _ in range(steps):
+            self.action(action, label, **back)
+        self.assertEqual(self.fingerprint(), before,
+                         "opposite steps must restore every original divider")
+
+    def column(self):
+        """The tool column top to bottom: (label, height, focused, block ID)."""
+        window = self.window()
+        r = rects(window["layers"][0]["layout"])
+        labels = {b["block_id"]: b["label"] for l in window["layers"] for b in l["blocks"]}
+        return [(labels[bid], round(rect[3], 6), bid == window["focused_block_id"], bid)
+                for bid, rect in sorted(r.items(), key=lambda item: item[1][1]) if rect[0] > .5]
+
     def assert_alive(self):
         for label, bid in self.ids.items():
             p = self.process(bid)
@@ -131,13 +152,7 @@ class Workspace(unittest.TestCase):
 
     def test_resize_round_trip_including_limits(self):
         self.action("code_tool_git", "Git")
-        before = self.fingerprint()
-        for _ in range(25):
-            self.action("workspace_resize", grow=True)
-        for _ in range(25):
-            self.action("workspace_resize", grow=False)
-        self.assertEqual(self.fingerprint(), before,
-                         "opposite resize steps must restore every original divider")
+        self.assert_round_trip("workspace_resize", "Terminal", {"grow": True}, {"grow": False})
         self.assert_alive()
 
     def test_move_round_trip_at_edges(self):
@@ -260,16 +275,73 @@ return true
         self.assertAlmostEqual(r[self.ids["Yazi"]][3], .92)
         self.assert_alive()
 
+    def test_tool_open_alone_resizes_the_column_width(self):
+        # It already fills the column's height: growing it did nothing before.
+        self.action("code_tool_yazi", "Git")
+        for grow, width in [(True, .50), (True, .55), (False, .50), (False, .45), (False, .40)]:
+            self.action("workspace_resize", "Yazi", grow=grow)
+            r = rects(self.window()["layers"][0]["layout"])
+            with self.subTest(grow=grow, width=width):
+                self.assertAlmostEqual(r[self.ids["Yazi"]][2], width)
+                self.assertAlmostEqual(r[self.ids["Yazi"]][3], .97)
+                self.assertAlmostEqual(r[self.ids["Claude"]][2], 1 - width)
+        self.assert_alive()
+
+    def test_new_pane_in_the_tools_joins_the_accordion(self):
+        self.action("code_tool_git", "Git")
+        added = self.action("workspace_new_pane", "Git")
+        self.assertEqual(added["tool"], "Terminal 2")
+        self.assertEqual([(label, height, focused) for label, height, focused, _ in self.column()],
+                         [("Git", .015, False), ("Terminal 2", .955, True),
+                          ("Yazi", .015, False), ("Terminal", .015, False)],
+                         "the new terminal opens expanded below Git, which collapses")
+        self.assertEqual(self.placed()["Terminal 2"], added["block_id"])
+        self.assertNotEqual(self.placed()["Git"], self.ids["Git"], "collapsed Git shows a summary")
+        self.assertEqual(self.process(added["block_id"])["child"]["cwd"], str(self.repo))
+        # It is one of the tools now: moving focus collapses and expands it.
+        self.action("workspace_focus", "Terminal 2", direction="up")
+        self.assertEqual(self.placed()["Git"], self.ids["Git"])
+        strip = self.placed()["Terminal 2"]
+        self.assertNotEqual(strip, added["block_id"])
+        wait_for(lambda: screen(self.sid, strip), lambda c: "Terminal 2" in c,
+                 "the new tool's strip never showed its summary")
+        self.action("workspace_focus", "Git", direction="down")
+        self.assertEqual(self.placed()["Terminal 2"], added["block_id"])
+        # Another joins below it, and the column keeps every strip.
+        self.action("workspace_new_pane", "Terminal 2")
+        self.assertEqual([(label, height) for label, height, _, _ in self.column()],
+                         [("Git", .015), ("Terminal 2", .015), ("Terminal 3", .94),
+                          ("Yazi", .015), ("Terminal", .015)])
+        self.assert_alive()
+
+    def test_closing_an_added_tool_returns_its_space(self):
+        self.action("code_tool_git", "Git")
+        added = self.action("workspace_new_pane", "Git")
+        self.action("workspace_close", "Terminal 2")
+        self.assertNotIn(added["block_id"],
+                         {b["block_id"] for b in api("session.list_blocks", session_id=self.sid)["blocks"]})
+        self.assertEqual([(label, height, focused) for label, height, focused, _ in self.column()],
+                         [("Git", .97, True), ("Yazi", .015, False), ("Terminal", .015, False)])
+        self.assertEqual(self.placed()["Git"], self.ids["Git"],
+                         "Git's program, not its stretched summary, takes the space back")
+        self.assert_alive()
+
+    def test_new_pane_elsewhere_splits_as_usual(self):
+        self.action("code_tool_git", "Git")
+        before = self.fingerprint()
+        source = '''local queued = {}
+rex.client.queue = function(name) queued[#queued + 1] = name end
+''' + LOAD_ACTIONS + '''actions.workspace_new_pane({ session_id = rex.session_id, block_id = rex.args.block }, {})
+return queued
+'''
+        self.assertEqual(self.lua(source, block=self.ids["Claude"]), ["pane.split.auto"])
+        self.assertEqual(self.fingerprint(), before)
+
     def test_shrink_grow_round_trip_and_agent_limits(self):
         self.action("code_tool_git", "Git")
         for label in ["Git", "Claude"]:
             with self.subTest(label=label):
-                before = self.fingerprint()
-                for _ in range(25):
-                    self.action("workspace_resize", label, grow=False)
-                for _ in range(25):
-                    self.action("workspace_resize", label, grow=True)
-                self.assertEqual(self.fingerprint(), before)
+                self.assert_round_trip("workspace_resize", label, {"grow": False}, {"grow": True})
         self.assert_alive()
 
     def test_summary_is_one_line_with_live_git_status(self):
@@ -310,12 +382,8 @@ return true
 
     def test_divider_keys_round_trip_at_limits(self):
         self.action("code_tool_git", "Git")
-        before = self.fingerprint()
-        for _ in range(25):
-            self.action("workspace_resize_height", "Git", direction="up")
-        for _ in range(25):
-            self.action("workspace_resize_height", "Git", direction="down")
-        self.assertEqual(self.fingerprint(), before)
+        self.assert_round_trip("workspace_resize_height", "Git",
+                               {"direction": "up"}, {"direction": "down"})
 
     def test_native_close_of_summary_closes_hidden_program(self):
         self.action("code_tool_git", "Git")

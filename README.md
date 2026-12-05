@@ -196,7 +196,12 @@ and paste retain Rex's native Windows behavior outside lock.
   expands its tool the same way. Moving focus into the tools
   from the left returns to the tool last left while it is still open, otherwise
   the expanded one, rather than Rex's nearest strip. Growing a strip turns it into
-  a normal split, and shrinking it back restores its summary. Opposite resize
+  a normal split, and shrinking it back restores its summary. A tool open alone
+  already has the column's height, so growing or shrinking it widens or narrows
+  the tool column. A new pane (Ctrl+Shift+N) opened from a tool joins the tools
+  as a terminal below it, numbered from Terminal 2, and takes the largest tool's
+  space; closing it hands the space back. Elsewhere Ctrl+Shift+N splits the
+  focused pane as Rex does. Opposite resize
   and swap steps retrace exact previous layouts, even across reloads and
   reconnects; any other layout change starts a new sequence. Closing a summary
   also closes its hidden terminal; closing a Rex tab closes its hidden tools. A

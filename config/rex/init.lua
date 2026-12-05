@@ -197,10 +197,14 @@ local function open_workspace(ctx)
 end
 
 -- Read the workspace's window again after changing its layout or focus.
+-- Returns whether the window is still open.
 local function refresh(w)
   w.view = checked(rex.session.view{})
   for _, window in ipairs(w.view.windows) do
-    if window.window_id == w.window.window_id then w.window = window end
+    if window.window_id == w.window.window_id then
+      w.window = window
+      return true
+    end
   end
 end
 
@@ -372,21 +376,32 @@ local function largest_other(heights, selected)
   return largest
 end
 
--- Move only the dividers whose ratio changes. Rex documents that any resize
--- wakes every summary strip, even one that moves nothing.
-local function set_heights(ctx, tools, heights)
-  local remaining, current = 1, 1
-  for i = 1, #tools - 1 do
-    local ratio = heights[i] / remaining
-    if ratio ~= tools[i].rect[4] / current then
+-- Give the tool column `tools` these `heights`, however its splits nest: a
+-- tool added mid-column nests a split inside the chain. Move only the dividers
+-- whose ratio changes, since Rex documents that any resize wakes every summary
+-- strip, even one that moves nothing. Returns whether any moved.
+local function set_heights(w, tools, heights)
+  local wanted, moved = {}, false
+  for i, tool in ipairs(tools) do wanted[tool.visible] = heights[i] end
+  -- A node's total height and one of its blocks, if all its blocks are tools.
+  local function place(node)
+    if node.block_id then return wanted[node.block_id], node.block_id end
+    local s = node.split
+    local above, top = place(s.before)
+    local below, bottom = place(s.after)
+    if not (above and below and s.direction == "vertical") then return nil end
+    local ratio = above / (above + below)
+    if math.abs(ratio - s.ratio) > 0.000001 then
       checked(rex.session.resize_pane{
-        session_id = ctx.session_id, direction = "vertical",
-        before_block_id = tools[i].visible, after_block_id = tools[i + 1].visible,
-        ratio = ratio,
+        session_id = w.ctx.session_id, direction = "vertical",
+        before_block_id = top, after_block_id = bottom, ratio = ratio,
       })
+      moved = true
     end
-    remaining, current = remaining - heights[i], current - tools[i].rect[4]
+    return above + below, top
   end
+  for _, layer in ipairs(w.window.layers) do place(layer.layout) end
+  return moved
 end
 
 -- Focus logical tool `target`, first giving it the largest tool's accordion
@@ -400,7 +415,7 @@ local function expand(w, target)
   if selected and donor and is_collapsed(heights[selected]) then
     heights[selected] = heights[selected] + heights[donor] - collapsed_tool_height
     heights[donor] = collapsed_tool_height
-    set_heights(w.ctx, tools, heights)
+    set_heights(w, tools, heights)
     refresh(w)
     sync_summaries(w)
   end
@@ -567,7 +582,14 @@ action{
   run = function(ctx, args)
     return edit_workspace(ctx, "resize", args.grow and "grow" or "shrink", function(w, focused)
       local tools, heights, selected = column_tools(w.window, w.ws, focused)
-      if selected and #tools > 1 then
+      local open = 0
+      for _, height in ipairs(heights or {}) do
+        if not is_collapsed(height) then open = open + 1 end
+      end
+      -- A strip, or a tool sharing the column with other open splits, trades
+      -- height with them. A tool open alone already has the column's height,
+      -- so it grows and shrinks the column's width, like any other pane.
+      if selected and #tools > 1 and (open > 1 or is_collapsed(heights[selected])) then
         if args.grow then
           local remaining = math.min(resize_step, 1 - (#tools - 1) * collapsed_tool_height - heights[selected])
           local neighbors = {}
@@ -582,10 +604,17 @@ action{
           local delta = math.max(0, math.min(resize_step, heights[selected] - collapsed_tool_height))
           heights[selected], heights[receiver] = heights[selected] - delta, heights[receiver] + delta
         end
-        set_heights(ctx, tools, heights)
+        set_heights(w, tools, heights)
         return
       end
-      local parent = enclosing_splits(w.window, w.ws, focused)[1]
+      -- A tool moves the column's side, never a divider inside the column.
+      local parent
+      for _, candidate in ipairs(enclosing_splits(w.window, w.ws, focused)) do
+        if not selected or candidate.split.direction == "horizontal" then
+          parent = candidate
+          break
+        end
+      end
       if parent then
         nudge(ctx, parent.split, (args.grow and resize_step or -resize_step)
           * (parent.side == "before" and 1 or -1))
@@ -609,7 +638,7 @@ action{
         local receiver = args.direction == "up" and before + 1 or before
         local delta = math.max(0, math.min(resize_step, heights[donor] - collapsed_tool_height))
         heights[donor], heights[receiver] = heights[donor] - delta, heights[receiver] + delta
-        set_heights(ctx, tools, heights)
+        set_heights(w, tools, heights)
         return
       end
       for _, parent in ipairs(enclosing_splits(w.window, w.ws, focused)) do
@@ -653,12 +682,77 @@ action{
     return update_workspace(w, function()
       local id, ws = w.id, w.ws
       local tool = ws.tools[id]
+      local focused = logical_id(ws, w.window.focused_block_id) == id
       checked(rex.call("block.close", { session_id = ctx.session_id, block_id = id }))
       if tool and tool.summary_id then
         rex.call("block.close", { session_id = ctx.session_id, block_id = tool.summary_id })
       end
       ws.tools[id], ws.history, w.dirty = nil, {}, true
+      -- The block beside a closed tool takes its space. Show the program of a
+      -- strip that grows now, not at the next key, and keep focus in the column.
+      if tool and refresh(w) then
+        sync_summaries(w)
+        local next_tool = focused and selected_tool(w.window, ws)
+        if next_tool then focus_visible(w, next_tool) end
+      end
     end)
+  end,
+}
+
+-- The first free "Terminal N" label, numbering from 2 after the original.
+local function new_tool_label(ws)
+  local used = {}
+  for _, tool in pairs(ws.tools) do used[tool.label] = true end
+  local n = 2
+  while used["Terminal " .. n] do n = n + 1 end
+  return "Terminal " .. n
+end
+
+-- With focus in the tool accordion, a new terminal joins it below the focused
+-- tool. Like a strip that expands, it takes the largest tool's space and that
+-- tool collapses. Anywhere else the app splits the focused pane as usual.
+action{
+  name = "workspace_new_pane",
+  title = "New pane; in the tool accordion, a new tool",
+  category = "Pane",
+  run = function(ctx)
+    local w = open_workspace(ctx)
+    local added = w and w.ws.tools[w.id] and update_workspace(w, function()
+      sync_summaries(w)
+      local tools, heights, selected = column_tools(w.window, w.ws, w.id)
+      if not (selected and #tools > 1) then return nil end
+      local donor = selected
+      for i, height in ipairs(heights) do
+        if height > heights[donor] + 0.000001 then donor = i end
+      end
+      local final = {}
+      for i, height in ipairs(heights) do
+        final[#final + 1] = i == donor and collapsed_tool_height or height
+        if i == selected then final[#final + 1] = heights[donor] - collapsed_tool_height end
+      end
+      local label = new_tool_label(w.ws)
+      local id = checked(rex.session.new_block{
+        session_id = ctx.session_id, label = label, flavor = terminal .. ".shell",
+        options = { cwd = cwd_for({ block_id = w.id }) },
+      }).block_id
+      w.ws.tools[id], w.blocks[id], w.dirty = { label = label }, "detached", true
+      -- When the focused tool is the largest, as when it is expanded, this
+      -- split alone gives both their final heights.
+      checked(rex.session.move_block{
+        session_id = ctx.session_id, block_id = id, anchor_block_id = tools[selected].visible,
+        direction = "vertical", side = "after",
+        ratio = donor == selected and collapsed_tool_height / heights[selected] or 0.5,
+      })
+      w.blocks[id], w.ws.history = "placed", {}
+      refresh(w)
+      local column = column_tools(w.window, w.ws)
+      if column and set_heights(w, column, final) then refresh(w) end
+      sync_summaries(w)
+      focus_visible(w, id)
+      return { tool = label, block_id = id }
+    end)
+    if added then return added end
+    rex.client.queue("pane.split.auto")
   end,
 }
 
@@ -744,9 +838,9 @@ action{
       move()
       refresh(w)
       local block, layer = find_block(w.window, w.window.focused_block_id)
-      if block and layer.kind == "tiled" and is_tool(block.label) then
-        local target = logical_id(ws, block.block_id)
-        if source and not ws.tools[source] and ws.tools[target] then
+      local target = block and layer.kind == "tiled" and logical_id(ws, block.block_id)
+      if target and ws.tools[target] then
+        if source and not ws.tools[source] then
           target = selected_tool(w.window, ws) or target
         end
         sync_summaries(w)
@@ -1021,7 +1115,7 @@ local bindings = {
   { "ctrl+shift+b", "client.sidebar.toggle", help = "Show / hide tab sidebar" },
   { "ctrl+shift+/", "workspace_help", help = "This help" },
   "Panes",
-  { "ctrl+shift+n", "pane.split.auto", help = "New / close pane" },
+  { "ctrl+shift+n", "workspace_new_pane", help = "New / close pane" },
   { "ctrl+shift+w", "workspace_close" },
   { "ctrl+shift+h", "workspace_focus", { direction = "left" },
     help = "Focus left / down / up / right; expand tools" },
@@ -1072,6 +1166,8 @@ local bindings = {
 local help_notes = {
   "Collapsed tools show directory and Git summaries; their programs keep running.",
   "Growing a strip opens a split; moving focus keeps other open splits.",
+  "A tool open alone grows / shrinks the tool column's width.",
+  "New panes opened from the tools join them, below the focused tool.",
   "Project picker: Ctrl+G GitHub, Ctrl+N local, Ctrl+U remote, Ctrl+R sessions.",
   "Existing projects reuse their tab; coding tabs show org/repo.",
 }
