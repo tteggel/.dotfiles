@@ -96,6 +96,13 @@ class Workspace(unittest.TestCase):
         self.sid = result["session_id"]
         self.ids = self.placed()
         self.pids = {label: self.process(bid)["child"]["pid"] for label, bid in self.ids.items()}
+        # Git, Yazi and Terminal form an accordion, recorded as the coding
+        # workspace records its tools.
+        state = Path(self.env["REX_WORKSPACE_STATE"])
+        state.mkdir()
+        tools = {self.ids[label]: {"label": label} for label in ["Git", "Yazi", "Terminal"]}
+        (state / f"{self.sid}.json").write_text(json.dumps({"windows": {self.window()["window_id"]: {
+            "tools": tools, "history": []}}}))
 
     def tearDown(self):
         api("session.destroy", session_id=self.sid)
@@ -143,6 +150,15 @@ class Workspace(unittest.TestCase):
         labels = {b["block_id"]: b["label"] for l in window["layers"] for b in l["blocks"]}
         return [(labels[bid], round(rect[3], 6), bid == window["focused_block_id"], bid)
                 for bid, rect in sorted(r.items(), key=lambda item: item[1][1]) if rect[0] > .5]
+
+    def describe(self, label="Claude"):
+        """The workspace in the config's notation, read from `label`'s pane."""
+        return self.action("workspace_describe", label)["layout"]
+
+    def heights(self, *labels):
+        r = rects(self.window()["layers"][0]["layout"])
+        placed = self.placed()
+        return [round(r[placed[label]][3], 6) for label in labels]
 
     def assert_alive(self):
         for label, bid in self.ids.items():
@@ -285,6 +301,53 @@ return true
                 self.assertAlmostEqual(r[self.ids["Yazi"]][2], width)
                 self.assertAlmostEqual(r[self.ids["Yazi"]][3], .97)
                 self.assertAlmostEqual(r[self.ids["Claude"]][2], 1 - width)
+        self.assert_alive()
+
+    def test_describe_writes_the_model(self):
+        self.action("code_tool_git", "Git")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git* Yazi Terminal))")
+
+    def test_barf_and_slurp_undo_each_other(self):
+        self.action("code_tool_git", "Git")
+        before = self.describe()
+        self.action("workspace_barf", "Git")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Git* Yazi) Terminal))")
+        self.assertEqual(self.placed()["Terminal"], self.ids["Terminal"],
+                         "a barfed tool shows its program, not a summary")
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.485, .015, .5])
+        self.assertEqual(self.window()["focused_block_id"], self.ids["Git"])
+        self.action("workspace_slurp", "Git", direction="down")
+        self.assertEqual(self.describe(), before)
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.97, .015, .015])
+        self.assertNotEqual(self.placed()["Terminal"], self.ids["Terminal"])
+        self.assert_alive()
+
+    def test_barf_and_slurp_at_the_top(self):
+        self.action("code_tool_yazi", "Git")
+        self.action("workspace_barf", "Yazi", edge="top")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (col Git (acc Yazi* Terminal)))")
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.5, .485, .015])
+        self.action("workspace_slurp", "Yazi", direction="up")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git Yazi* Terminal))")
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.015, .97, .015])
+        self.assert_alive()
+
+    def test_slurp_from_the_side_and_barf_below(self):
+        self.action("code_tool_git", "Git")
+        # Beside Git, at the top, is Claude rather than Codex.
+        self.assertEqual(self.action("workspace_slurp", "Git", direction="left"), {"slurped": "Claude"})
+        self.assertEqual(self.describe(), "(row Codex (acc Git* Yazi Terminal Claude))")
+        self.assertEqual(self.heights("Git", "Claude"), [.955, .015])
+        self.assertEqual(self.window()["focused_block_id"], self.ids["Git"])
+        self.action("workspace_barf", "Git")
+        self.assertEqual(self.describe(), "(row Codex (col (acc Git* Yazi Terminal) Claude))")
+        # Claude takes half the column; Git, the largest member, gives it.
+        self.assertEqual(self.heights("Git", "Claude"), [.47, .5])
+        self.assertEqual(self.placed()["Claude"], self.ids["Claude"])
+        # Nothing to the right of the tools: slurping there changes nothing.
+        before = self.fingerprint()
+        self.assertIsNone(self.action("workspace_slurp", "Git", direction="right"))
+        self.assertEqual(self.fingerprint(), before)
         self.assert_alive()
 
     def test_new_pane_in_the_tools_joins_the_accordion(self):
@@ -475,11 +538,11 @@ return result
         ended = "session:00000000-0000-7000-8000-000000000000"
         entry = {"tools": {}, "history": [], "project": "/elsewhere"}
         state = Path(self.env["REX_WORKSPACE_STATE"])
-        state.mkdir()
+        (state / f"{self.sid}.json").unlink()
         for session, window in [(other["session_id"], elsewhere),
                                 (ended, "window:00000000-0000-7000-8000-000000000002")]:
             (state / f"{session}.json").write_text(json.dumps({"windows": {window: entry}}))
-        self.action("code_tool_git", "Git")
+        self.action("workspace_resize", "Claude", grow=True)
         self.assertEqual({path.name for path in state.iterdir()},
                          {f"{self.sid}.json", f"{other['session_id']}.json"})
         mine = state / f"{self.sid}.json"

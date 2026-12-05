@@ -14,13 +14,6 @@ local function is_collapsed(height)
   return height <= collapsed_tool_height + 0.000001
 end
 
-local function is_tool(label)
-  for _, tool in ipairs(tool_labels) do
-    if tool == label then return true end
-  end
-  return false
-end
-
 local function checked(result, err)
   if result == nil then error(err or "Rex request failed", 0) end
   return result
@@ -126,16 +119,6 @@ local function load_workspace(session_id, window)
   local state, saved = load_workspace_state(session_id)
   local ws = state.windows[window.window_id] or { tools = {}, history = {} }
   state.windows[window.window_id] = ws
-  for _, layer in ipairs(window.layers) do
-    if layer.kind == "tiled" then
-      for _, block in ipairs(layer.blocks) do
-        local id = block.block_id
-        if is_tool(block.label) and logical_id(ws, id) == id and not ws.tools[id] then
-          ws.tools[id] = { label = block.label }
-        end
-      end
-    end
-  end
   return ws, state, saved
 end
 
@@ -333,39 +316,209 @@ local function sync_summaries(w)
   if changed then refresh(w) end
 end
 
--- The tool column top to bottom, each tool's height, and the index of
--- `focused`. Nil unless the visible tools exactly fill one column.
-local function column_tools(window, ws, focused)
-  local rects, tools, heights, selected = window_rects(window), {}, {}, nil
-  for live in pairs(ws.tools) do
-    local visible = visible_id(window, ws, live)
-    if visible then tools[#tools + 1] = { id = live, visible = visible, rect = rects[visible] } end
+-- The workspace model. Rex divides a space in two; read as a tree, a chain of
+-- same-direction splits is one row or column of any number of children. A run
+-- of accordion members (ws.tools) next to each other in a column is an
+-- accordion. Only membership is stored: the rest is read from Rex each time,
+-- so mouse resizes and Rex's own splits cannot put the model out of step.
+-- Accordions are vertical for now; a run in a row would be a horizontal one.
+-- describe() writes the model as the tests compare it.
+
+-- The window's tiled layout. A leaf has the logical `id` (a summary reads as
+-- its tool), the `visible` block's ID and its `rect`. A container has `kind`,
+-- "row" or "col", its `children`, a `rect` around them, and the Rex `splits`
+-- dividing it, each between children first..mid and mid + 1..last.
+local function read_layout(window, ws)
+  local function read(node)
+    if node.block_id then
+      return { id = logical_id(ws, node.block_id), visible = node.block_id, rect = node.rect }
+    end
+    local container = { kind = node.split.direction == "horizontal" and "row" or "col",
+      children = {}, splits = {} }
+    local function add(part)
+      if part.split and part.split.direction == node.split.direction then
+        local first = #container.children + 1
+        add(part.split.before)
+        local mid = #container.children
+        add(part.split.after)
+        container.splits[#container.splits + 1] =
+          { split = part.split, first = first, mid = mid, last = #container.children }
+      else
+        container.children[#container.children + 1] = read(part)
+      end
+    end
+    add(node)
+    local a, b = container.children[1].rect, container.children[#container.children].rect
+    container.rect = { a[1], a[2], b[1] + b[3] - a[1], b[2] + b[4] - a[2] }
+    return container
   end
-  table.sort(tools, function(a, b) return a.rect[2] < b.rect[2] end)
-  local first, total = tools[1], 0
-  for i, tool in ipairs(tools) do
-    if math.abs(tool.rect[1] - first.rect[1]) > 0.001
-        or math.abs(tool.rect[3] - first.rect[3]) > 0.001 then return nil end
-    total = total + tool.rect[4]
-    heights[i] = tool.rect[4]
-    if tool.id == focused then selected = i end
+  for _, layer in ipairs(window.layers) do
+    if layer.kind == "tiled" and layer.layout then return read(layer.layout) end
   end
-  if not first or math.abs(total - 1) > 0.001 then return nil end
-  return tools, heights, selected
 end
 
--- Where focus enters the tool column from outside it: the tool last left if it
--- is still open, otherwise the expanded one. Rex itself would pick the nearest
--- pane, often a one-row strip at the column's end.
-local function selected_tool(window, ws)
-  local tools, heights = column_tools(window, ws)
-  if not tools then return nil end
-  local largest = 1
-  for i, tool in ipairs(tools) do
-    if tool.id == ws.selected and not is_collapsed(heights[i]) then return tool.id end
-    if heights[i] > heights[largest] then largest = i end
+local function first_visible(node)
+  return node.visible or first_visible(node.children[1])
+end
+
+-- Give a container's children these sizes along its axis. Move only the
+-- dividers whose ratio changes, since Rex documents that any resize wakes
+-- every summary strip, even one that moves nothing. Returns whether any moved.
+local function set_sizes(w, container, sizes)
+  local moved = false
+  local function sum(from, to)
+    local total = 0
+    for i = from, to do total = total + sizes[i] end
+    return total
   end
-  return tools[largest].id
+  for _, s in ipairs(container.splits) do
+    local ratio = sum(s.first, s.mid) / sum(s.first, s.last)
+    if math.abs(ratio - s.split.ratio) > 0.000001 then
+      checked(rex.session.resize_pane{
+        session_id = w.ctx.session_id, direction = s.split.direction, ratio = ratio,
+        before_block_id = first_visible(container.children[s.first]),
+        after_block_id = first_visible(container.children[s.mid + 1]),
+      })
+      moved = true
+    end
+  end
+  return moved
+end
+
+-- The runs of members next to each other in column `col`, as child indexes.
+local function member_runs(col, ws)
+  local runs, run = {}, nil
+  for i, child in ipairs(col.children) do
+    if child.id and ws.tools[child.id] then
+      if not run then
+        run = {}
+        runs[#runs + 1] = run
+      end
+      run[#run + 1] = i
+    else
+      run = nil
+    end
+  end
+  return runs
+end
+
+-- The accordion holding logical block `id`: its column `col`, the child
+-- indexes `first`..`last` of its run, its members top to bottom as `tools`,
+-- their `heights`, and `index`, the position of `id`. Nil if in none.
+local function accordion(w, id)
+  local function find(node)
+    if not node.kind then return nil end
+    if node.kind == "col" then
+      for _, run in ipairs(member_runs(node, w.ws)) do
+        for index, i in ipairs(run) do
+          if node.children[i].id == id then
+            local tools, heights = {}, {}
+            for k, j in ipairs(run) do
+              tools[k], heights[k] = node.children[j], node.children[j].rect[4]
+            end
+            return { col = node, first = run[1], last = run[#run], tools = tools,
+              heights = heights, index = index }
+          end
+        end
+      end
+    end
+    for _, child in ipairs(node.children) do
+      local found = find(child)
+      if found then return found end
+    end
+  end
+  local tree = read_layout(w.window, w.ws)
+  return tree and find(tree)
+end
+
+-- Give accordion `a`'s members these heights. The rest of its column keeps
+-- its own. Returns whether any divider moved.
+local function set_heights(w, a, heights)
+  local sizes = {}
+  for i, child in ipairs(a.col.children) do
+    sizes[i] = (i >= a.first and i <= a.last) and heights[i - a.first + 1] or child.rect[4]
+  end
+  return set_sizes(w, a.col, sizes)
+end
+
+-- The model in the tests' notation, such as
+--   (row (col Claude Codex) (acc Git* Yazi Terminal))
+-- where * marks an open member, not collapsed to a strip. A column that is
+-- all one accordion is written as just the accordion.
+local function describe(w)
+  local labels = {}
+  for _, layer in ipairs(w.window.layers) do
+    for _, block in ipairs(layer.blocks) do labels[block.block_id] = block.label end
+  end
+  local function name(leaf)
+    local label = labels[leaf.visible] or leaf.visible
+    return label:find("[%s()\"]") and string.format("%q", label) or label
+  end
+  local function write(node)
+    if not node.kind then return name(node) end
+    local runs = node.kind == "col" and member_runs(node, w.ws) or {}
+    local run_at = {}
+    for _, run in ipairs(runs) do run_at[run[1]] = run end
+    local parts, i = {}, 1
+    while i <= #node.children do
+      local run = run_at[i]
+      if run then
+        local members = {}
+        for _, j in ipairs(run) do
+          local leaf = node.children[j]
+          members[#members + 1] = name(leaf) .. (is_collapsed(leaf.rect[4]) and "" or "*")
+        end
+        parts[#parts + 1] = "(acc " .. table.concat(members, " ") .. ")"
+        i = run[#run] + 1
+      else
+        parts[#parts + 1] = write(node.children[i])
+        i = i + 1
+      end
+    end
+    if #runs == 1 and #runs[1] == #node.children then return parts[1] end
+    return "(" .. node.kind .. " " .. table.concat(parts, " ") .. ")"
+  end
+  local tree = read_layout(w.window, w.ws)
+  return tree and write(tree) or "()"
+end
+
+-- The leaf beside `rect` in `direction` that shares most of that edge.
+local function neighbour(tree, rect, direction)
+  local x, y, width, height = rect[1], rect[2], rect[3], rect[4]
+  local best, most
+  local function visit(node)
+    if node.kind then
+      for _, child in ipairs(node.children) do visit(child) end
+      return
+    end
+    local r, gap, overlap = node.rect, nil, nil
+    if direction == "left" or direction == "right" then
+      gap = direction == "left" and r[1] + r[3] - x or r[1] - (x + width)
+      overlap = math.min(y + height, r[2] + r[4]) - math.max(y, r[2])
+    else
+      gap = direction == "up" and r[2] + r[4] - y or r[2] - (y + height)
+      overlap = math.min(x + width, r[1] + r[3]) - math.max(x, r[1])
+    end
+    if math.abs(gap) < 0.001 and overlap > 0.001 and (not best or overlap > most) then
+      best, most = node, overlap
+    end
+  end
+  if tree then visit(tree) end
+  return best
+end
+
+-- Where focus enters accordion `id` is in from outside it: the tool last left
+-- if it is still open, otherwise the largest. Rex itself would pick the
+-- nearest pane, often a one-row strip at the column's end.
+local function selected_tool(w, id)
+  local a = accordion(w, id)
+  if not a then return nil end
+  local largest = 1
+  for i, tool in ipairs(a.tools) do
+    if tool.id == w.ws.selected and not is_collapsed(a.heights[i]) then return tool.id end
+    if a.heights[i] > a.heights[largest] then largest = i end
+  end
+  return a.tools[largest].id
 end
 
 local function largest_other(heights, selected)
@@ -376,46 +529,19 @@ local function largest_other(heights, selected)
   return largest
 end
 
--- Give the tool column `tools` these `heights`, however its splits nest: a
--- tool added mid-column nests a split inside the chain. Move only the dividers
--- whose ratio changes, since Rex documents that any resize wakes every summary
--- strip, even one that moves nothing. Returns whether any moved.
-local function set_heights(w, tools, heights)
-  local wanted, moved = {}, false
-  for i, tool in ipairs(tools) do wanted[tool.visible] = heights[i] end
-  -- A node's total height and one of its blocks, if all its blocks are tools.
-  local function place(node)
-    if node.block_id then return wanted[node.block_id], node.block_id end
-    local s = node.split
-    local above, top = place(s.before)
-    local below, bottom = place(s.after)
-    if not (above and below and s.direction == "vertical") then return nil end
-    local ratio = above / (above + below)
-    if math.abs(ratio - s.ratio) > 0.000001 then
-      checked(rex.session.resize_pane{
-        session_id = w.ctx.session_id, direction = "vertical",
-        before_block_id = top, after_block_id = bottom, ratio = ratio,
-      })
-      moved = true
-    end
-    return above + below, top
-  end
-  for _, layer in ipairs(w.window.layers) do place(layer.layout) end
-  return moved
-end
-
 -- Focus logical tool `target`, first giving it the largest tool's accordion
 -- space if it is collapsed. `w` must be synced.
 local function expand(w, target)
-  if not w.ws.tools[target] then error("Focus Git, Yazi or Terminal before expanding it", 0) end
-  local tools, heights, selected = column_tools(w.window, w.ws, target)
-  local donor = tools and largest_other(heights, selected)
+  if not w.ws.tools[target] then error("Focus a tool in an accordion before expanding it", 0) end
+  local a = accordion(w, target)
+  local donor = a and largest_other(a.heights, a.index)
   -- An already open split keeps its height. A collapsed tool takes the
   -- largest tool's accordion space; other manually opened splits stay put.
-  if selected and donor and is_collapsed(heights[selected]) then
-    heights[selected] = heights[selected] + heights[donor] - collapsed_tool_height
+  if donor and is_collapsed(a.heights[a.index]) then
+    local heights = a.heights
+    heights[a.index] = heights[a.index] + heights[donor] - collapsed_tool_height
     heights[donor] = collapsed_tool_height
-    set_heights(w, tools, heights)
+    set_heights(w, a, heights)
     refresh(w)
     sync_summaries(w)
   end
@@ -581,17 +707,19 @@ action{
   args = { grow = "boolean" },
   run = function(ctx, args)
     return edit_workspace(ctx, "resize", args.grow and "grow" or "shrink", function(w, focused)
-      local tools, heights, selected = column_tools(w.window, w.ws, focused)
-      local open = 0
+      local a = accordion(w, focused)
+      local tools, heights, selected = a and a.tools, a and a.heights, a and a.index
+      local open, total = 0, 0
       for _, height in ipairs(heights or {}) do
         if not is_collapsed(height) then open = open + 1 end
+        total = total + height
       end
       -- A strip, or a tool sharing the column with other open splits, trades
       -- height with them. A tool open alone already has the column's height,
       -- so it grows and shrinks the column's width, like any other pane.
       if selected and #tools > 1 and (open > 1 or is_collapsed(heights[selected])) then
         if args.grow then
-          local remaining = math.min(resize_step, 1 - (#tools - 1) * collapsed_tool_height - heights[selected])
+          local remaining = math.min(resize_step, total - (#tools - 1) * collapsed_tool_height - heights[selected])
           local neighbors = {}
           for i = 1, #tools do if i ~= selected then neighbors[#neighbors + 1] = i end end
           table.sort(neighbors, function(a, b) return math.abs(a - selected) < math.abs(b - selected) end)
@@ -604,7 +732,7 @@ action{
           local delta = math.max(0, math.min(resize_step, heights[selected] - collapsed_tool_height))
           heights[selected], heights[receiver] = heights[selected] - delta, heights[receiver] + delta
         end
-        set_heights(w, tools, heights)
+        set_heights(w, a, heights)
         return
       end
       -- A tool moves the column's side, never a divider inside the column.
@@ -631,14 +759,15 @@ action{
   run = function(ctx, args)
     if args.direction ~= "up" and args.direction ~= "down" then error("Use up or down", 0) end
     return edit_workspace(ctx, "height", args.direction, function(w, focused)
-      local tools, heights, selected = column_tools(w.window, w.ws, focused)
+      local a = accordion(w, focused)
+      local tools, heights, selected = a and a.tools, a and a.heights, a and a.index
       if selected and #tools > 1 then
         local before = selected > 1 and selected - 1 or 1
         local donor = args.direction == "up" and before or before + 1
         local receiver = args.direction == "up" and before + 1 or before
         local delta = math.max(0, math.min(resize_step, heights[donor] - collapsed_tool_height))
         heights[donor], heights[receiver] = heights[donor] - delta, heights[receiver] + delta
-        set_heights(w, tools, heights)
+        set_heights(w, a, heights)
         return
       end
       for _, parent in ipairs(enclosing_splits(w.window, w.ws, focused)) do
@@ -683,6 +812,9 @@ action{
       local id, ws = w.id, w.ws
       local tool = ws.tools[id]
       local focused = logical_id(ws, w.window.focused_block_id) == id
+      -- A member staying in the closed tool's accordion, to find it again.
+      local a = tool and accordion(w, id)
+      local other = a and (a.tools[a.index - 1] or a.tools[a.index + 1])
       checked(rex.call("block.close", { session_id = ctx.session_id, block_id = id }))
       if tool and tool.summary_id then
         rex.call("block.close", { session_id = ctx.session_id, block_id = tool.summary_id })
@@ -692,7 +824,7 @@ action{
       -- strip that grows now, not at the next key, and keep focus in the column.
       if tool and refresh(w) then
         sync_summaries(w)
-        local next_tool = focused and selected_tool(w.window, ws)
+        local next_tool = focused and other and selected_tool(w, other.id)
         if next_tool then focus_visible(w, next_tool) end
       end
     end)
@@ -708,19 +840,20 @@ local function new_tool_label(ws)
   return "Terminal " .. n
 end
 
--- With focus in the tool accordion, a new terminal joins it below the focused
--- tool. Like a strip that expands, it takes the largest tool's space and that
--- tool collapses. Anywhere else the app splits the focused pane as usual.
+-- With focus in an accordion, a new terminal joins it below the focused
+-- member. Like a strip that expands, it takes the largest member's space and
+-- that member collapses. Anywhere else the app splits the focused pane as usual.
 action{
   name = "workspace_new_pane",
-  title = "New pane; in the tool accordion, a new tool",
+  title = "New pane; in an accordion, a new member",
   category = "Pane",
   run = function(ctx)
     local w = open_workspace(ctx)
     local added = w and w.ws.tools[w.id] and update_workspace(w, function()
       sync_summaries(w)
-      local tools, heights, selected = column_tools(w.window, w.ws, w.id)
-      if not (selected and #tools > 1) then return nil end
+      local a = accordion(w, w.id)
+      if not a then return nil end
+      local tools, heights, selected = a.tools, a.heights, a.index
       local donor = selected
       for i, height in ipairs(heights) do
         if height > heights[donor] + 0.000001 then donor = i end
@@ -745,14 +878,137 @@ action{
       })
       w.blocks[id], w.ws.history = "placed", {}
       refresh(w)
-      local column = column_tools(w.window, w.ws)
-      if column and set_heights(w, column, final) then refresh(w) end
+      local joined = accordion(w, id)
+      if joined and set_heights(w, joined, final) then refresh(w) end
       sync_summaries(w)
       focus_visible(w, id)
       return { tool = label, block_id = id }
     end)
     if added then return added end
     rex.client.queue("pane.split.auto")
+  end,
+}
+
+action{
+  name = "workspace_describe",
+  title = "Describe workspace layout",
+  category = "Pane",
+  run = function(ctx)
+    local w = open_workspace(ctx)
+    return w and { layout = describe(w) }
+  end,
+}
+
+-- Slurp, as in paredit: the block beside the focused accordion in `direction`
+-- joins it as a strip, at the top from above and otherwise at the bottom.
+-- From above or below it already shares the column, so its height goes to
+-- the largest member, and barf gives it back. From the side it moves in,
+-- leaving its space to its old neighbours. Focus stays where it was.
+local function slurp(w, direction)
+  local a = accordion(w, w.id)
+  if not a then error("Focus an accordion before slurping into it", 0) end
+  local top, bottom = a.tools[1], a.tools[#a.tools]
+  local vertical = direction == "up" or direction == "down"
+  local edge = vertical
+    and { top.rect[1], top.rect[2], top.rect[3], bottom.rect[2] + bottom.rect[4] - top.rect[2] }
+    or a.tools[a.index].rect
+  local target = neighbour(read_layout(w.window, w.ws), edge, direction)
+  if not target then return nil end
+  local at_top = direction == "up"
+  local next_to = a.col.children[at_top and a.first - 1 or a.last + 1]
+  local tool = w.ws.tools[target.id] or { label = find_block(w.window, target.visible).label }
+  local heights = a.heights
+  local donor = largest_other(heights)
+  if vertical and next_to and next_to.id == target.id then
+    tool.outside = target.rect[4]
+    heights[donor] = heights[donor] + target.rect[4] - collapsed_tool_height
+  else
+    checked(rex.session.move_block{
+      session_id = w.ctx.session_id, block_id = target.visible,
+      anchor_block_id = (at_top and top or bottom).visible,
+      direction = "vertical", side = at_top and "before" or "after",
+    })
+    w.blocks[target.visible] = "placed"
+    tool.outside = nil
+    heights[donor] = heights[donor] - collapsed_tool_height
+  end
+  table.insert(heights, at_top and 1 or #heights + 1, collapsed_tool_height)
+  w.ws.tools[target.id], w.ws.history, w.dirty = tool, {}, true
+  refresh(w)
+  local joined = accordion(w, w.id)
+  if joined and set_heights(w, joined, heights) then refresh(w) end
+  sync_summaries(w)
+  focus_visible(w, w.id)
+  return { slurped = tool.label }
+end
+
+-- Barf, as in paredit: the focused accordion's bottom (or top) member leaves
+-- through that edge and stays where it is as an ordinary pane. It takes back
+-- the height it had when slurped, or else half the accordion's, and the
+-- largest member left makes up the difference.
+local function barf(w, edge)
+  local a = accordion(w, w.id)
+  if not a then error("Focus an accordion before barfing from it", 0) end
+  local out = edge == "top" and 1 or #a.tools
+  local leaving = a.tools[out]
+  local tool = w.ws.tools[leaving.id]
+  local heights, total = a.heights, 0
+  for _, height in ipairs(heights) do total = total + height end
+  local donor = largest_other(heights, out)
+  if donor then
+    local delta = math.min((tool.outside or total / 2) - heights[out],
+      heights[donor] - collapsed_tool_height)
+    heights[out], heights[donor] = heights[out] + delta, heights[donor] - delta
+    if set_heights(w, a, heights) then refresh(w) end
+    sync_summaries(w)
+  end
+  -- Show its program before closing its summary, which would close a hidden one.
+  local shown = visible_id(w.window, w.ws, leaving.id)
+  if shown ~= leaving.id then
+    replace_block(w, shown, leaving.id)
+    refresh(w)
+  end
+  if tool.summary_id then
+    rex.call("block.close", { session_id = w.ctx.session_id, block_id = tool.summary_id })
+    w.blocks[tool.summary_id] = nil
+  end
+  w.ws.tools[leaving.id], w.ws.history, w.dirty = nil, {}, true
+  focus_visible(w, w.id)
+  return { barfed = tool.label }
+end
+
+action{
+  name = "workspace_slurp",
+  title = "Accordion: slurp the neighbouring pane",
+  category = "Pane",
+  args = { direction = "string" },
+  run = function(ctx, args)
+    if not ({ left = true, right = true, up = true, down = true })[args.direction] then
+      error("Use left, right, up or down", 0)
+    end
+    local w = open_workspace(ctx)
+    if not w then return end
+    return update_workspace(w, function()
+      sync_summaries(w)
+      return slurp(w, args.direction)
+    end)
+  end,
+}
+
+action{
+  name = "workspace_barf",
+  title = "Accordion: barf the bottom or top member",
+  category = "Pane",
+  args = { edge = "string?" },
+  run = function(ctx, args)
+    local edge = args and args.edge or "bottom"
+    if edge ~= "bottom" and edge ~= "top" then error("Use bottom or top", 0) end
+    local w = open_workspace(ctx)
+    if not w then return end
+    return update_workspace(w, function()
+      sync_summaries(w)
+      return barf(w, edge)
+    end)
   end,
 }
 
@@ -824,9 +1080,9 @@ action{
       end
       -- Up and down the tool column the next tool is known. Focusing it
       -- directly saves landing on a strip that is about to be replaced.
-      local tools, _, index = column_tools(w.window, ws, source)
+      local a = accordion(w, source)
       local step = ({ up = -1, down = 1 })[args.direction]
-      local neighbor = index and step and tools[index + step]
+      local neighbor = a and step and a.tools[a.index + step]
       if neighbor then
         sync_summaries(w)
         return expand(w, neighbor.id)
@@ -840,8 +1096,11 @@ action{
       local block, layer = find_block(w.window, w.window.focused_block_id)
       local target = block and layer.kind == "tiled" and logical_id(ws, block.block_id)
       if target and ws.tools[target] then
-        if source and not ws.tools[source] then
-          target = selected_tool(w.window, ws) or target
+        -- Entering from outside its accordion lands on the selected member.
+        local inside = false
+        for _, tool in ipairs(a and a.tools or {}) do inside = inside or tool.id == target end
+        if source and not inside then
+          target = selected_tool(w, target) or target
         end
         sync_summaries(w)
         return expand(w, target)
@@ -907,6 +1166,10 @@ action{
     })
     local w = open_workspace({ session_id = ctx.session_id, block_id = result.block_ids[1] })
     update_workspace(w, function()
+      -- Git, Yazi and the terminal, the layout's last three blocks, form an accordion.
+      for i, label in ipairs(tool_labels) do
+        w.ws.tools[result.block_ids[i + 2]] = { label = label }
+      end
       sync_summaries(w)
       expand(w, tool_named(w, "Git"))
       w.ws.project, w.dirty = cwd, true
@@ -1151,6 +1414,14 @@ local bindings = {
   { "ctrl+alt+shift+up", "workspace_resize_height", { direction = "up" },
     help = "Move horizontal divider" },
   { "ctrl+alt+shift+down", "workspace_resize_height", { direction = "down" } },
+  "Accordions",
+  { "ctrl+alt+shift+0", "workspace_slurp", { direction = "down" },
+    help = "Slurp the pane below / above / left / right" },
+  { "ctrl+alt+shift+9", "workspace_slurp", { direction = "up" } },
+  { "ctrl+alt+shift+,", "workspace_slurp", { direction = "left" } },
+  { "ctrl+alt+shift+.", "workspace_slurp", { direction = "right" } },
+  { "ctrl+alt+shift+]", "workspace_barf", { edge = "bottom" }, help = "Barf the bottom / top member" },
+  { "ctrl+alt+shift+[", "workspace_barf", { edge = "top" } },
   "Scroll mode",
   { "ctrl+shift+s", "pane.copy_mode.enter", help = "Enter / leave scroll mode" },
   { "copy/ctrl+shift+s", "pane.copy_mode.exit" },
@@ -1168,6 +1439,7 @@ local help_notes = {
   "Growing a strip opens a split; moving focus keeps other open splits.",
   "A tool open alone grows / shrinks the tool column's width.",
   "New panes opened from the tools join them, below the focused tool.",
+  "Slurp and barf use paredit's keys: ) and ( slurp, } and { barf.",
   "Project picker: Ctrl+G GitHub, Ctrl+N local, Ctrl+U remote, Ctrl+R sessions.",
   "Existing projects reuse their tab; coding tabs show org/repo.",
 }
@@ -1178,6 +1450,7 @@ local help_notes = {
 local forwarded = {
   workspace_focus = true, workspace_resize = true, workspace_resize_height = true,
   workspace_move = true, workspace_close = true, code_project = true,
+  workspace_slurp = true, workspace_barf = true,
 }
 for _, binding in ipairs(bindings) do
   local key, name, args = binding[1], binding[2], binding[3]

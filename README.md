@@ -201,7 +201,16 @@ and paste retain Rex's native Windows behavior outside lock.
   the tool column. A new pane (Ctrl+Shift+N) opened from a tool joins the tools
   as a terminal below it, numbered from Terminal 2, and takes the largest tool's
   space; closing it hands the space back. Elsewhere Ctrl+Shift+N splits the
-  focused pane as Rex does. Opposite resize
+  focused pane as Rex does.
+- Accordions are edited like paredit lists. Slurp (Ctrl+Alt+Shift+0, 9, comma,
+  period) pulls the pane below, above, left or right of the accordion in as a
+  strip; barf (Ctrl+Alt+Shift+] and [) pushes the bottom or top member out
+  through that edge, where it stays as an ordinary pane. Barf and slurp from
+  the same side undo each other. `config/rex/init.lua` reads Rex's two-way
+  splits as rows and columns, and only accordion membership is saved; the
+  palette's **Describe workspace layout** writes the result in the tests'
+  notation, such as `(row (col Claude Codex) (acc Git* Yazi Terminal))`, where
+  `*` marks an open member. Opposite resize
   and swap steps retrace exact previous layouts, even across reloads and
   reconnects; any other layout change starts a new sequence. Closing a summary
   also closes its hidden terminal; closing a Rex tab closes its hidden tools. A
