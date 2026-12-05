@@ -5,6 +5,7 @@ Run: python3 tests/rex-workspace.py
 """
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -762,6 +763,16 @@ return result
         api("session.zoom_block", session_id=self.sid, block_id=self.ids["Claude"], zoom=False)
         wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "2 changed" in c,
                  "unzooming did not refresh Git", tries=15)
+
+
+class Bindings(unittest.TestCase):
+    def test_no_ctrl_alt_key_is_an_altgr_character(self):
+        # Ctrl+Alt is AltGr on Windows. With the UK layout these keys type
+        # a character (Ctrl+Alt+Shift+E typed É), and Rex never sees the key.
+        keys = re.findall(r'"((?:\w+/)?ctrl\+alt\+(?:shift\+)?[^"+]+)"', CONFIG.read_text())
+        self.assertTrue(keys)
+        for key in keys:
+            self.assertNotIn(key.rsplit("+", 1)[1], set("aeiou4`"), key)
 
 
 class Projects(unittest.TestCase):

@@ -206,7 +206,7 @@ and paste retain Rex's native Windows behavior outside lock.
   period) pulls the pane below, above, left or right of the accordion in as a
   strip; barf (Ctrl+Alt+Shift+] and [) pushes the bottom or top member out
   through that edge, where it stays as an ordinary pane. Barf and slurp from
-  the same side undo each other. Eject (Ctrl+Alt+Shift+E) sends the focused
+  the same side undo each other. Eject (Ctrl+Alt+Shift+P) sends the focused
   member out through the bottom. Wrap (Ctrl+Alt+Shift+W) makes the focused pane
   an accordion of its own, and splice (Ctrl+Alt+Shift+S) dissolves one back
   into ordinary panes. Split (Ctrl+Alt+Shift+X) cuts an accordion in two above

@@ -1520,6 +1520,8 @@ end
 -- cannot drift from the bindings. A string starts a help section, and a row
 -- without help joins the help line above it. Rows with a label instead of a
 -- key describe keys Rex already handles. copy/ keys apply in scroll mode.
+-- Ctrl+Alt is AltGr on Windows, and the UK layout types a character for
+-- AltGr with A, E, I, O, U, 4 or `, which then never reaches Rex as a key.
 local bindings = {
   "Workspace",
   { "ctrl+shift+g", "workspace_lock", help = "Lock / unlock workspace keys" },
@@ -1572,7 +1574,7 @@ local bindings = {
   { "ctrl+alt+shift+.", "workspace_slurp", { direction = "right" } },
   { "ctrl+alt+shift+]", "workspace_barf", { edge = "bottom" }, help = "Barf the bottom / top member" },
   { "ctrl+alt+shift+[", "workspace_barf", { edge = "top" } },
-  { "ctrl+alt+shift+e", "workspace_eject", help = "Eject the focused member" },
+  { "ctrl+alt+shift+p", "workspace_eject", help = "Eject (pop out) the focused member" },
   { "ctrl+alt+shift+w", "workspace_wrap", help = "Wrap the pane in an accordion / splice one away" },
   { "ctrl+alt+shift+s", "workspace_splice" },
   { "ctrl+alt+shift+x", "workspace_split", help = "Split the accordion above the pane / join it" },
