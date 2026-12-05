@@ -242,6 +242,33 @@ class Layout(unittest.TestCase):
                     os.environ["STARSHIP_CONFIG"] = old
 
 
+class Fitting(unittest.TestCase):
+    # A 4K monitor: 73 rows of 19 px fill .97 of a window about 1430 px tall.
+    MONITOR = {"height": .97, "rows": 73, "cell": 19}
+    # A laptop: 38 rows of 20 px fill the same share of about 780 px.
+    LAPTOP = {"height": .97, "rows": 38, "cell": 20}
+
+    def test_a_strip_holds_one_row_and_padding_on_any_screen(self):
+        for screen in (self.MONITOR, self.LAPTOP):
+            with self.subTest(screen=screen):
+                window = screen["rows"] * screen["cell"] / screen["height"]
+                rows = summary.strip_height(screen) * window / screen["cell"]
+                self.assertTrue(1.15 < rows < 1.25, rows)
+        self.assertEqual(summary.strip_height(self.MONITOR), .0161)
+        self.assertEqual(summary.strip_height(self.LAPTOP), .0306)
+
+    def test_strips_refit_only_when_a_row_fits_them_badly(self):
+        needed = summary.strip_height(self.LAPTOP)
+        for strip, expected in [(needed, None), (needed * .96, None), (needed * 1.2, None),
+                                (.015, needed), (needed * 1.3, needed)]:
+            with self.subTest(strip=strip):
+                self.assertEqual(summary.refit(self.LAPTOP | {"strip": strip}), expected)
+        # Without a screen's measurement, or in a tiny window, strips stay.
+        self.assertIsNone(summary.refit(False))
+        self.assertIsNone(summary.refit(self.LAPTOP | {"strip": .015, "rows": 0}))
+        self.assertIsNone(summary.refit({"strip": .015, "height": .97, "rows": 3, "cell": 20}))
+
+
 class Directory(unittest.TestCase):
     def test_counts_visible_entries_and_sizes_everything(self):
         with tempfile.TemporaryDirectory() as tmp:

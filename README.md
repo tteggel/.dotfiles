@@ -209,7 +209,15 @@ and paste retain Rex's native Windows behavior outside lock.
   seconds, and strips showing one repository share each Git read
   (`$XDG_RUNTIME_DIR/rex-summary/`). Each strip keeps one `rex do` connection
   for events and queries, so focus keys and background tabs start no
-  processes. The original terminals keep running off-layout.
+  processes. The original terminals keep running off-layout. Rex sizes
+  panes as shares of the window, so a row's share depends on the screen:
+  the first strip in a window works out the window's height in pixels from
+  the tallest pane's rows and cell height, and when the strips have been too
+  short for a row, or a quarter too tall, for half a second, as after moving
+  the window to a laptop's screen, it asks `workspace_fit` to make every
+  strip there one row (and a little padding) tall. The largest open tool in
+  each accordion makes up the difference, and new workspaces in the session
+  start at that height.
 - Focusing or expanding a collapsed tool takes space from the largest tool,
   keeping tools that have been grown into splits. Clicking a summary strip
   expands its tool the same way. Moving focus into the tools

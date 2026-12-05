@@ -12,6 +12,12 @@ desktop notification, a bell, or a status that waits, fails or ends work,
 arriving while nobody could see the tool; seeing it clears them. A strip
 already on screen that gains focus, as from a click, expands its tool.
 
+A strip is one text row tall, but its height is a share of the window, and
+a row's share depends on the screen. The first strip in its window reports
+the tallest pane's rows and cell height in pixels, which give the window's
+height; when the strips stay too short or too tall for a row on a screen,
+it asks the workspace to fit them again (workspace_fit in init.lua).
+
 Git status and directory contents are the things Rex cannot report, so they
 are re-read on a timer while the strip is on screen and an app is attached.
 Strips showing one repository share each Git read; a file manager's
@@ -19,12 +25,13 @@ directory is measured in a thread with a time budget. Off screen, a strip
 starts nothing, and in a background tab it waits for a tab switch rather
 than reading every view change.
 """
-import datetime, fcntl, hashlib, json, os, re, select, shutil, signal, stat, subprocess, sys, threading, time, tomllib, unicodedata
+import datetime, fcntl, hashlib, json, math, os, re, select, shutil, signal, stat, subprocess, sys, threading, time, tomllib, unicodedata
 
 REFRESH = 5       # seconds between Git and directory reads while on screen
 GIT_FRESH = 1     # a Git read this recent also serves a strip that just appeared
 SIZE_TTL = 30     # seconds a directory's size is reused
 SIZE_BUDGET = .5  # seconds a size may take; slower ones show as a lower bound
+FIT_SETTLE = .5   # seconds strips must stay the wrong height before refitting
 REX = ["rex", "--autostart=false"]
 CACHE = os.path.join(os.environ["XDG_RUNTIME_DIR"], "rex-summary") if os.environ.get("XDG_RUNTIME_DIR") else None
 GIT_STATUS = ["status", "--porcelain=v2", "--branch", "--show-stash"]
@@ -39,6 +46,10 @@ local background, quiet, deadline, loaded = false, nil, nil, false
 -- What the tool reported. Events keep it current while the strip is hidden,
 -- so an alert raised in a background tab is still there when it shows.
 local records, title, ports, progress, alerts = {}, nil, nil, nil, {}
+-- For fitting strips to a text row: where this strip and its window's
+-- tallest pane are, each block's rows and cell height as Rex last sized it,
+-- and the measurement last sent.
+local layout, sizes, fit_stale, fit_sent = nil, {}, true, nil
 
 local function emit(message)
   io.write(rex.json.encode(message), "\n")
@@ -47,6 +58,36 @@ end
 
 local function close_own()
   rex.call("block.close", { session_id = rex.session_id, block_id = own })
+end
+
+local function leaves(node, out)
+  if node.block_id then
+    out[#out + 1] = node
+  elseif node.split then
+    leaves(node.split.before, out)
+    leaves(node.split.after, out)
+  end
+  return out
+end
+
+-- This strip's height, and the tallest pane in its window, if this strip is
+-- the window's first: other strips are as tall, so one measures for them all.
+local function strip_layout(window)
+  for _, layer in ipairs(window.layers or {}) do
+    if layer.kind == "tiled" and layer.layout then
+      local all, height, first, tallest = leaves(layer.layout, {}), nil, nil, nil
+      for _, leaf in ipairs(all) do
+        if leaf.block_id == own then height = leaf.rect[4] end
+      end
+      if not height then return nil end
+      for _, leaf in ipairs(all) do
+        if not first and leaf.rect[4] <= height + 0.000001 then first = leaf.block_id end
+        if not tallest or leaf.rect[4] > tallest.rect[4] then tallest = leaf end
+      end
+      if first ~= own then return nil end
+      return { strip = height, tallest = tallest.block_id, height = tallest.rect[4] }
+    end
+  end
 end
 
 -- Whether the strip is on screen, whether it has focus, and whether its tool
@@ -69,6 +110,7 @@ local function on_screen()
         if id == own then
           background = not active
           shown, has_focus = unhidden, unhidden and window.focused_block_id == own
+          layout = strip_layout(window)
         elseif id == live then
           seen = unhidden
         end
@@ -125,6 +167,26 @@ local function flush()
     if process then process_stale, message.process, changed = false, process, true end
   end
   if visible and not loaded then load() end
+  -- Hidden, the strip forgets a refit it waited for: measure again on showing.
+  if not visible then fit_sent, fit_stale = nil, true end
+  if visible and fit_stale then
+    fit_stale = false
+    local size = layout and sizes[layout.tallest]
+    if layout and size == nil then
+      -- Sized before this strip started. A size no client asked for is Rex's
+      -- default, not the screen's.
+      local reply = rex.block.call(terminal, "size", { block_id = layout.tallest })
+      size = reply and #(reply.desired or {}) > 0 and { rows = reply.rows, cell = reply.cell_height_px } or false
+      sizes[layout.tallest] = size
+    end
+    local fit = layout and size and { strip = layout.strip, height = layout.height,
+      rows = size.rows, cell = size.cell } or false
+    local function same(a, b)
+      return a == b or a and b and a.strip == b.strip and a.height == b.height
+        and a.rows == b.rows and a.cell == b.cell
+    end
+    if not same(fit, fit_sent) then message.fit, fit_sent, changed = fit, fit, true end
+  end
   if visible and report_stale then
     local list = {}
     for _, record in pairs(records) do list[#list + 1] = record end
@@ -149,7 +211,7 @@ end
 -- when the active window changes, so until then it skips the other changes.
 -- It would miss an API call moving it into the active window, which changes
 -- only the view; the workspace never does that.
-local function view_changed() view_stale = true; soon() end
+local function view_changed() view_stale, fit_stale = true, true; soon() end
 rex.on("session_view_changed", function() if not background then view_changed() end end)
 rex.on("active_window_changed", view_changed)
 
@@ -190,6 +252,14 @@ on_tool("progress_report", function(p)
 end)
 on_tool("title_changed", function(p) title, report_stale = p, true end)
 on_tool("ports_changed", function(p) ports, report_stale = p.ports, true end)
+
+-- A pane's rows change with the window's height, and its cell height with
+-- the screen's scale.
+rex.on("terminal.size_changed", function(_, ev)
+  local p = ev.payload or {}
+  sizes[ev.block_id] = { rows = p.rows, cell = p.cell_height_px }
+  if visible then fit_stale = true; soon() end
+end)
 
 rex.on("block_closed", function(_, ev)
   if ev.block_id == live then close_own() end
@@ -526,6 +596,29 @@ class Directory:
             os.write(self.wake, b"d")
         except OSError:
             pass
+
+
+# Fitting. Rex sizes splits as shares of the window, not in rows.
+
+def strip_height(fit):
+    """The share of the window that holds one text row and a pane's padding,
+    from the tallest pane's rows, cell height in pixels and share of the
+    window; None without them. A pane's rows leave part of a row unused, so
+    the window measures a little short and the strip errs a little tall."""
+    if not isinstance(fit, dict) or not all(
+            isinstance(fit.get(key), (int, float)) and fit[key] > 0 for key in ("rows", "cell", "height")):
+        return None
+    window = fit["rows"] * fit["cell"] / fit["height"]
+    return round((fit["cell"] + math.ceil(fit["cell"] / 5)) / window, 4)
+
+
+def refit(fit):
+    """The height to fit the strips to, if they are too short for a row, or
+    taller than one by a quarter; otherwise None."""
+    needed = strip_height(fit)
+    if needed is None or needed >= .25 or needed * .95 <= fit.get("strip", 0) <= needed * 1.25:
+        return None
+    return needed
 
 
 # Drawing, to look like the Starship prompt: powerline blocks in its order and
@@ -910,13 +1003,16 @@ def main():
         proc.stdin.close()
         return proc
 
-    def expand():
-        """Expand this strip's tool, as its key does, if the strip still has focus."""
+    def act(name, args):
+        """Run a workspace action (config/rex/init.lua) from this strip."""
         config = os.environ.get("REX_WORKSPACE_CONFIG")
-        action = [config, "--action", "code_tool_expand"] if config else ["code_tool_expand"]
-        subprocess.run([*REX, "do", "-s", sid, "-b", own, *action, "--args", '{"if_focused": true}'],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=10)
+        action = [config, "--action", name] if config else [name]
+        try:
+            subprocess.run([*REX, "do", "-s", sid, "-b", own, *action, "--args", json.dumps(args)],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
     def cleanup(*_):
         try:
@@ -940,6 +1036,7 @@ def main():
 
     pending = b""
     visible = focused = attached = False
+    fit_to, fit_at = None, None
     process, report, git, read_at = {}, {}, None, None
     look = prompt_look()
     directory, browsing = Directory(wake_w), False
@@ -965,7 +1062,8 @@ def main():
                 time.sleep(2)
                 continue
         polling = visible and attached and read_at is not None
-        timeout = max(0.0, read_at + REFRESH - time.monotonic()) if polling else None
+        deadlines = [t for t in (read_at + REFRESH if polling else None, fit_at) if t is not None]
+        timeout = max(0.0, min(deadlines) - time.monotonic()) if deadlines else None
         ready, _, _ = select.select([watcher.stdout, wake_r], [], [], timeout)
         dirty = refresh = False
         if wake_r in ready:
@@ -990,10 +1088,12 @@ def main():
                 # that replaces the focused tool, as when a key shrinks it, appears
                 # with focus and stays a strip until the next key grows it.
                 if message["focused"] and not focused and visible:
-                    try:
-                        expand()
-                    except (OSError, subprocess.TimeoutExpired):
-                        pass
+                    act("code_tool_expand", {"if_focused": True})
+                # A layout edit and the panes' new sizes arrive apart, so a
+                # height must last before the strips are fitted to it.
+                if "fit" in message:
+                    fit_to = refit(message["fit"])
+                    fit_at = time.monotonic() + FIT_SETTLE if fit_to else None
                 # Appearing, or an app attaching again, shows the strip anew.
                 refresh |= (message["visible"] and not visible
                             or message["attached"] and not attached)
@@ -1010,7 +1110,11 @@ def main():
                     except OSError:
                         pass
         if not visible:
+            fit_at = None
             continue
+        if fit_at is not None and time.monotonic() >= fit_at:
+            fit_at = None
+            act("workspace_fit", {"strip": fit_to})
         try:
             due = read_at is not None and time.monotonic() >= read_at + REFRESH
             if refresh or (attached and due):

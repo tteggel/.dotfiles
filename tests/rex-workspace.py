@@ -246,6 +246,32 @@ class Workspace(unittest.TestCase):
         self.assertEqual(self.placed()["Yazi"], self.ids["Yazi"])
         self.assert_alive()
 
+    def test_strips_fit_one_text_row_of_the_screen(self):
+        self.action("code_tool_git", "Git")
+        # The app sizes panes before strips start; wait until they listen.
+        for label in ["Yazi", "Terminal"]:
+            wait_for(lambda: screen(self.sid, self.placed()[label]), lambda content: "python" in content,
+                     f"{label} summary never started")
+        def fitted(expected):
+            heights = lambda: self.heights("Git", "Yazi", "Terminal")
+            wait_for(heights, lambda h: all(abs(a - b) < 1e-4 for a, b in zip(h, expected)),
+                     f"strips never fitted {expected}")
+        def screen_with(rows, cell):
+            # As the app sizes Git's pane, at the screen's cell height.
+            api("com.superlogical.terminal.resize", session_id=self.sid, block_id=self.ids["Git"],
+                args={"columns": 80, "rows": rows, "cell_width_px": 8, "cell_height_px": cell})
+        # A laptop: 38 rows of 20 px fill .97 of the window, so a row needs a
+        # bigger share of it. The strips grow, and Git gives them the space.
+        screen_with(38, 20)
+        fitted([.9388, .0306, .0306])
+        # A 4K monitor gives the space back.
+        screen_with(73, 19)
+        fitted([.9688, .0156, .0156])
+        # Later edits keep the fitted height.
+        self.action("code_tool_yazi", "Git")
+        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.0156, .9688, .0156])
+        self.assert_alive()
+
     def test_focus_does_not_erase_manual_heights(self):
         self.action("workspace_resize", "Terminal", grow=True)
         before = self.fingerprint()

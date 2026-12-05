@@ -2,16 +2,18 @@
 -- Inspect the connected build with `rex -C THOMBC actions --json`.
 local action = ... or rex.action
 local terminal = "com.superlogical.terminal"
--- Headerless summary strips fit one text row at the Windows workspace size.
-local collapsed_tool_height = 0.015
-local expanded_tool_height = 1 - 2 * collapsed_tool_height
+-- A collapsed tool is a headerless strip one text row tall. A row's share of
+-- the window depends on the screen, so each window records the height its
+-- strips were fitted to (workspace_fit); until the first fit, this one.
+local default_strip_height = 0.015
 -- Each keyboard resize moves a divider this far, within these ratio limits.
 local resize_step = 0.05
 local min_ratio, max_ratio = 0.04, 0.96
 local tool_labels = { "Git", "Yazi", "Terminal" }
 
-local function is_collapsed(height)
-  return height <= collapsed_tool_height + 0.000001
+-- Whether a member of workspace w this tall is a strip.
+local function is_collapsed(w, height)
+  return height <= w.strip + 0.000001
 end
 
 local function checked(result, err)
@@ -158,8 +160,9 @@ end
 
 -- The workspace an action applies to: its `ctx`, the session `view`, the
 -- `window`, that window's saved workspace `ws` within the session's saved
--- `state`, whether the session had `saved` any, and `id`, the logical ID of the
--- pane the action targets. Nil outside any window.
+-- `state`, whether the session had `saved` any, `id`, the logical ID of the
+-- pane the action targets, and `strip`, the height of its strips. Nil
+-- outside any window.
 -- Set `dirty` after changing `ws`, and refresh after changing the layout.
 -- The first sync fetches `blocks`, each block's placement by ID, and whatever
 -- then adds, closes, places or detaches a block records it there, so an action
@@ -171,7 +174,8 @@ local function open_workspace(ctx)
   local ws = state.windows[window.window_id] or { members = {}, history = {} }
   state.windows[window.window_id] = ws
   return { ctx = ctx, view = view, window = window, ws = ws, state = state, saved = saved,
-    id = logical_id(ws, ctx.block_id or window.focused_block_id) }
+    id = logical_id(ws, ctx.block_id or window.focused_block_id),
+    strip = ws.strip or default_strip_height }
 end
 
 -- Read the workspace's window again after changing its layout or focus.
@@ -278,7 +282,7 @@ local function sync_summaries(w)
       local visible = rects[live] and live or summary
       local rect = visible and rects[visible]
       if rect then
-        local collapsed = is_collapsed(rect[4])
+        local collapsed = is_collapsed(w, rect[4])
         if collapsed and visible == live then
           if not summary then
             -- A summary that exits starts again, so its strip only goes when
@@ -480,7 +484,7 @@ local function describe(w)
         local members = {}
         for _, j in ipairs(run) do
           local leaf = node.children[j]
-          members[#members + 1] = name(leaf) .. (is_collapsed(leaf.rect[4]) and "" or "*")
+          members[#members + 1] = name(leaf) .. (is_collapsed(w, leaf.rect[4]) and "" or "*")
         end
         parts[#parts + 1] = "(acc " .. table.concat(members, " ") .. ")"
         i = run[#run] + 1
@@ -538,7 +542,7 @@ end
 -- the column's end.
 local function entry_index(w, members, heights)
   for i, member in ipairs(members) do
-    if w.ws.members[member.id].selected and not is_collapsed(heights[i]) then return i end
+    if w.ws.members[member.id].selected and not is_collapsed(w, heights[i]) then return i end
   end
   return largest(heights)
 end
@@ -556,10 +560,10 @@ local function expand(w, target)
   local donor = a and largest(a.heights, a.index)
   -- An already open split keeps its height. A collapsed member takes the
   -- largest member's space; other manually opened splits stay put.
-  if donor and is_collapsed(a.heights[a.index]) then
+  if donor and is_collapsed(w, a.heights[a.index]) then
     local heights = a.heights
-    heights[a.index] = heights[a.index] + heights[donor] - collapsed_tool_height
-    heights[donor] = collapsed_tool_height
+    heights[a.index] = heights[a.index] + heights[donor] - w.strip
+    heights[donor] = w.strip
     apply_heights(w, a, heights)
   end
   focus_visible(w, target)
@@ -583,6 +587,31 @@ local function expand_tool(ctx, name, if_focused)
     sync_summaries(w)
     return expand(w, name and tool_named(w, name) or w.id)
   end)
+end
+
+-- Make the window's strips `strip` tall: the share of the window one text row
+-- needs on the screen showing it now, as a strip measures it (summary.py).
+-- Each accordion's largest open member makes up the difference. The session
+-- remembers the height, so its next workspace starts with it.
+local function fit_strips(w, strip)
+  local fitted = {}
+  for id in pairs(w.ws.members) do
+    local a = accordion(w, id)
+    if a and not fitted[a.acc] then
+      fitted[a.acc] = true
+      local heights, donor = a.heights, largest(a.heights)
+      if not is_collapsed(w, heights[donor]) then
+        for i, height in ipairs(heights) do
+          if is_collapsed(w, height) then
+            heights[donor], heights[i] = heights[donor] + height - strip, strip
+          end
+        end
+        if heights[donor] > 2 * strip and set_heights(w, a, heights) then refresh(w) end
+      end
+    end
+  end
+  w.strip, w.ws.strip, w.state.strip, w.dirty = strip, strip, strip, true
+  sync_summaries(w)
 end
 
 -- Each leaf records its accordion, so a change of membership, like one of
@@ -729,25 +758,25 @@ action{
       if a and #a.members > 1 then
         local heights, selected, open = a.heights, a.index, 0
         for _, height in ipairs(heights) do
-          if not is_collapsed(height) then open = open + 1 end
+          if not is_collapsed(w, height) then open = open + 1 end
         end
         -- A strip, or a member sharing the accordion with other open ones,
         -- trades height with them. A member open alone already has the
         -- accordion's height, so it resizes the accordion, like any pane.
-        if open > 1 or is_collapsed(heights[selected]) then
+        if open > 1 or is_collapsed(w, heights[selected]) then
           if args.grow then
             local remaining = math.min(resize_step,
-              sum(heights) - (#heights - 1) * collapsed_tool_height - heights[selected])
+              sum(heights) - (#heights - 1) * w.strip - heights[selected])
             local neighbors = {}
             for i = 1, #heights do if i ~= selected then neighbors[#neighbors + 1] = i end end
             table.sort(neighbors, function(x, y) return math.abs(x - selected) < math.abs(y - selected) end)
             for _, i in ipairs(neighbors) do
-              local delta = math.max(0, math.min(remaining, heights[i] - collapsed_tool_height))
+              local delta = math.max(0, math.min(remaining, heights[i] - w.strip))
               heights[i], heights[selected], remaining = heights[i] - delta, heights[selected] + delta, remaining - delta
             end
           else
             local receiver = largest(heights, selected)
-            local delta = math.max(0, math.min(resize_step, heights[selected] - collapsed_tool_height))
+            local delta = math.max(0, math.min(resize_step, heights[selected] - w.strip))
             heights[selected], heights[receiver] = heights[selected] - delta, heights[receiver] + delta
           end
           return set_heights(w, a, heights)
@@ -796,7 +825,7 @@ action{
         local heights, before = a.heights, math.max(a.index - 1, 1)
         local donor = args.direction == "up" and before or before + 1
         local receiver = args.direction == "up" and before + 1 or before
-        local delta = math.max(0, math.min(resize_step, heights[donor] - collapsed_tool_height))
+        local delta = math.max(0, math.min(resize_step, heights[donor] - w.strip))
         heights[donor], heights[receiver] = heights[donor] - delta, heights[receiver] + delta
         return set_heights(w, a, heights)
       end
@@ -852,7 +881,7 @@ action{
         table.remove(a.members, a.index)
         local height = table.remove(a.heights, a.index)
         local k = entry_index(w, a.members, a.heights)
-        if is_collapsed(a.heights[k]) then k = math.max(a.index - 1, 1) end
+        if is_collapsed(w, a.heights[k]) then k = math.max(a.index - 1, 1) end
         heir, sizes = a.members[k].id, {}
         for _, child in ipairs(a.col.children) do
           if child.id ~= id then
@@ -903,8 +932,8 @@ action{
       if heights[focused] > heights[donor] - 0.000001 then donor = focused end
       local final = {}
       for i, height in ipairs(heights) do
-        final[#final + 1] = i == donor and collapsed_tool_height or height
-        if i == focused then final[#final + 1] = heights[donor] - collapsed_tool_height end
+        final[#final + 1] = i == donor and w.strip or height
+        if i == focused then final[#final + 1] = heights[donor] - w.strip end
       end
       local label = new_terminal_label(w.ws)
       local id = checked(rex.session.new_block{
@@ -917,7 +946,7 @@ action{
       checked(rex.session.move_block{
         session_id = ctx.session_id, block_id = id, anchor_block_id = a.members[focused].visible,
         direction = "vertical", side = "after",
-        ratio = donor == focused and collapsed_tool_height / heights[focused] or 0.5,
+        ratio = donor == focused and w.strip / heights[focused] or 0.5,
       })
       w.blocks[id] = "placed"
       refresh(w)
@@ -981,7 +1010,7 @@ local function slurp(w, a, direction)
   local donor = largest(heights)
   if vertical and next_to and next_to.id == target.id then
     member.outside = target.rect[4]
-    heights[donor] = heights[donor] + target.rect[4] - collapsed_tool_height
+    heights[donor] = heights[donor] + target.rect[4] - w.strip
   else
     checked(rex.session.move_block{
       session_id = w.ctx.session_id, block_id = target.visible,
@@ -990,9 +1019,9 @@ local function slurp(w, a, direction)
     })
     refresh(w)
     member.outside = nil
-    heights[donor] = heights[donor] - collapsed_tool_height
+    heights[donor] = heights[donor] - w.strip
   end
-  table.insert(heights, at_top and 1 or #heights + 1, collapsed_tool_height)
+  table.insert(heights, at_top and 1 or #heights + 1, w.strip)
   w.ws.members[target.id], w.dirty = member, true
   apply_heights(w, accordion(w, w.id), heights)
   return { slurped = member.label }
@@ -1001,11 +1030,11 @@ end
 -- An accordion's heights once member `out` leaves through an edge: it takes
 -- back `outside`, the height it had when slurped, or else half the
 -- accordion's, and the largest member left makes up the difference.
-local function give_back(heights, out, outside)
+local function give_back(w, heights, out, outside)
   local donor = largest(heights, out)
   if donor then
     local delta = math.min((outside or sum(heights) / 2) - heights[out],
-      heights[donor] - collapsed_tool_height)
+      heights[donor] - w.strip)
     heights[out], heights[donor] = heights[out] + delta, heights[donor] - delta
   end
   return heights
@@ -1018,7 +1047,7 @@ local function barf(w, a, edge, heights)
   local out = edge == "top" and 1 or #a.members
   local leaving = a.members[out].id
   local member = w.ws.members[leaving]
-  apply_heights(w, a, give_back(heights or a.heights, out, member.outside))
+  apply_heights(w, a, give_back(w, heights or a.heights, out, member.outside))
   leave(w, { leaving })
   return { barfed = member.label }
 end
@@ -1061,7 +1090,7 @@ local function split(w, a)
   for i = a.index, #a.members do w.ws.members[a.members[i].id].acc = acc end
   for _, half in ipairs({ { 1, a.index - 1, a.index - 1 }, { a.index, #a.members, a.index } }) do
     local open = false
-    for i = half[1], half[2] do open = open or not is_collapsed(heights[i]) end
+    for i = half[1], half[2] do open = open or not is_collapsed(w, heights[i]) end
     if not open then
       local opening, donor = half[3], largest(heights, half[3])
       local share = (heights[opening] + heights[donor]) / 2
@@ -1089,9 +1118,9 @@ local function join(w, a)
   for i = first, last do heights[i - first + 1] = a.col.children[i].rect[4] end
   for i, member in ipairs(other.members) do
     local k = other.first - first + i
-    if not is_collapsed(heights[k]) then
-      heights[focused] = heights[focused] + heights[k] - collapsed_tool_height
-      heights[k] = collapsed_tool_height
+    if not is_collapsed(w, heights[k]) then
+      heights[focused] = heights[focused] + heights[k] - w.strip
+      heights[k] = w.strip
     end
     local record = w.ws.members[member.id]
     record.acc, record.selected = a.acc, nil
@@ -1296,6 +1325,9 @@ action{
     -- Use the same directory policy as the agent wrappers.
     local work = checked(rex.exec({ "work-dir", cwd }))
     local second = work.ok and "Cursor" or "Codex"
+    -- Strips start at the height the session's last fit found, on this screen
+    -- most likely, and the strips fit it again if not.
+    local strip = load_workspace_state(ctx.session_id).strip or default_strip_height
     local command = work.ok
       and { "cursor-agent", "--model", "gemini-4-neon[context=1m,reasoning_effort=xhigh]" }
       or { "codex" }
@@ -1307,7 +1339,7 @@ action{
         rex.layout.vertical(0.5,
           pane("Claude", cwd, { "claude" }),
           pane(second, cwd, command)),
-        rex.layout.vertical(expanded_tool_height,
+        rex.layout.vertical(1 - 2 * strip,
           pane("Git", cwd, { "lazygit" }),
           rex.layout.vertical(0.5,
             pane("Yazi", cwd, { "yazi" }),
@@ -1317,6 +1349,7 @@ action{
     update_workspace(w, function()
       -- Git, Yazi and the terminal, the layout's last three blocks, form an accordion.
       local acc = new_accordion(w)
+      w.ws.strip, w.strip = strip, strip
       for i, label in ipairs(tool_labels) do
         w.ws.members[result.block_ids[i + 2]] = { label = label, acc = acc }
       end
@@ -1396,6 +1429,24 @@ action{
   category = "Development",
   args = { if_focused = "boolean?" },
   run = function(ctx, args) return expand_tool(ctx, nil, args and args.if_focused) end,
+}
+
+-- The strips ask for this when one text row no longer fits them, as after the
+-- window moves to a screen with another resolution or scale.
+action{
+  name = "workspace_fit",
+  title = "Workspace: Fit strips to one text row",
+  category = "Pane",
+  args = { strip = "number" },
+  run = function(ctx, args)
+    local w = open_workspace(ctx)
+    if not w or not (args.strip > 0 and args.strip < 0.25) then return nil end
+    return update_workspace(w, function()
+      sync_summaries(w)
+      fit_strips(w, args.strip)
+      return { strip = w.strip }
+    end)
+  end,
 }
 for _, tool in ipairs(tool_labels) do
   action{
