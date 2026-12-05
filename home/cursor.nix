@@ -38,6 +38,9 @@ in {
     runtimeInputs = [ cursor-agent ] ++ extraInputs;
     text = ''
       export CURSOR_CONFIG_DIR="$HOME/.cursor"
+      # Cursor runs commands in $SHELL when it names bash or zsh. Agents get
+      # bash, not the login shell (home/shell.nix).
+      export SHELL=${pkgs.bashInteractive}/bin/bash
       exec cursor-agent "$@"
     '';
   };

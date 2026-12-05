@@ -54,7 +54,7 @@ echo "$token" | gh auth login --with-token || {
   exit 1
 }
 
-# Persist the token to a secure file so .bashrc can source it on every launch
+# Persist the token to a secure file so .zshrc can source it on every launch
 mkdir -p "$HOME/.config"
 echo "export GITHUB_TOKEN=\"$token\"" > "$HOME/.config/github-token.env"
 chmod 600 "$HOME/.config/github-token.env"

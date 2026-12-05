@@ -86,9 +86,11 @@ in {
         fi
       fi
 
-      # Load each project's direnv environment before every Bash command. The
-      # loader is bash, so the Bash tool runs bash whatever $SHELL says.
-      export CLAUDE_CODE_SHELL=${pkgs.bashInteractive}/bin/bash
+      # Agents get bash, not the login shell (home/shell.nix): the Bash tool
+      # and anything it starts through $SHELL. The direnv loader is bash too.
+      export SHELL=${pkgs.bashInteractive}/bin/bash
+      export CLAUDE_CODE_SHELL=$SHELL
+      # Load each project's direnv environment before every Bash command.
       export CLAUDE_ENV_FILE=${agentDirenv.loader}
       exec claude --mcp-config=${mcp.claudeMcpConfig} --effort xhigh "$@" \
         --disallowedTools=${lib.escapeShellArg (lib.concatStringsSep "," agentPermissions.claudeDeny)}

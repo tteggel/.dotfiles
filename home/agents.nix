@@ -27,7 +27,11 @@
   agy = pkgs.writeShellApplication {
     name = "agy";
     runtimeInputs = [ llm-agents.antigravity-cli ] ++ extraInputs;
-    text = ''exec agy "$@"'';
+    # Agents get bash, not the login shell (home/shell.nix).
+    text = ''
+      export SHELL=${pkgs.bashInteractive}/bin/bash
+      exec agy "$@"
+    '';
   };
   # llm-agents builds only cmd/entire, but upstream releases also ship
   # git-remote-entire, the git remote helper for entire:// URLs.

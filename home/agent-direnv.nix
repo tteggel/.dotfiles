@@ -7,7 +7,7 @@ in rec {
   # Loads the direnv environment for the working directory into the current
   # shell, so agents get each project's devshell without having to work out
   # `nix develop`. Direct workspace launches bypass the interactive prompt, so
-  # direnv's prompt hook never runs for them. Claude sources this before every
+  # direnv's prompt hook never runs for them. Claude pastes this into every
   # Bash command (CLAUDE_ENV_FILE); the bash Codex runs each command in sources
   # it at startup (BASH_ENV, put back by `bash` below). direnv re-evaluates
   # when flake.nix, flake.lock or .envrc change.
@@ -21,9 +21,13 @@ in rec {
   loader = pkgs.writeText "agent-direnv.sh" ''
     # Codex's outer shell sources its shell snapshot after this, which resets
     # PATH. The `exec bash -c` that shell ends with sources this again and loads.
-    case ''${BASH_EXECUTION_STRING-} in
-      *shell_snapshots/*) return 0 ;;
-    esac
+    # Only a sourced file can return. Pasted into Claude's command instead, this
+    # text is itself in the command and would match.
+    if [ -n "''${BASH_SOURCE-}" ]; then
+      case ''${BASH_EXECUTION_STRING-} in
+        *shell_snapshots/*) return 0 ;;
+      esac
+    fi
 
     __agent_direnv() {
       # The caller's errexit, nounset, xtrace, allexport and so on stay off

@@ -150,8 +150,9 @@ both servers and the Windows app's shortcuts. For edits outside a rebuild, run
 `bash scripts/reload-rex.sh` after installing the configs. The Windows server
 must reload before the app; **Reload Config** alone can keep old shortcuts.
 
-Shell logins open bash. The coding workspace, project picker and palette are
-on Rex's keys (below). The sandbox profile has plain shells and agent tools.
+Shell logins open zsh; agents run their commands in bash. The coding
+workspace, project picker and palette are on Rex's keys (below). The sandbox
+profile has plain shells and agent tools.
 
 This Windows preview was verified with **Client: Remote Control** enabled.
 Disabling it caused the forwarded workspace shortcuts to stop responding in

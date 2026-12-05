@@ -18,7 +18,7 @@ in {
   ];
 
   # Tested here rather than in init-yolo, so a finished init costs no process.
-  programs.bash.initExtra = ''
+  programs.zsh.initContent = ''
     [ -d "$HOME/.init-yolo-completed" ] || init-yolo
 
     if [ -f "$HOME/.config/github-token.env" ]; then

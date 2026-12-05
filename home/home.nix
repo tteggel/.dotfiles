@@ -66,10 +66,11 @@
   });
   expectedDotfiles = [
     ".ssh" ".cache" ".local" ".config" ".agents" ".claude" ".claude-personal" ".claude-work" ".cursor" ".gemini" ".grok"
+    ".zshrc" ".zshenv" ".zprofile" ".zsh_history" ".zcompdump*" ".zsh_sessions"
     ".zoxide.db" ".zoxide.db.zo" ".sudo_as_admin_successful"
     ".init-gh-completed" ".wget-hsts" "src"
     ".nix-profile" ".nix-defexpr" ".nix-channels"
-    ".bashrc" ".bash_profile" ".bash_logout" ".bash_history" ".profile" ".inputrc"
+    ".bashrc" ".bash_profile" ".bash_logout" ".bash_history" ".profile"
   ];
   chromeShortcut = "AppData/Local/chrome-devtools-mcp/install-shortcut.ps1";
   # FancyZones lives on the Windows side (PowerToys).
@@ -216,7 +217,7 @@ in {
   home.sessionVariables.USE_GKE_GCLOUD_AUTH_PLUGIN = "True";
 
   # Tested here rather than in init-gh, so a finished init costs no process.
-  programs.bash.initExtra = ''
+  programs.zsh.initContent = ''
     [ -d "$HOME/.init-gh-completed" ] || init-gh
     printf '\033[1;34m\n%s\033[0m\n' ${lib.escapeShellArg ''
        _   _     _
@@ -226,30 +227,6 @@ in {
        \__|_| |_|_/_/\_\___/|___/
     ''}
   '';
-
-  # Readline is in emacs mode already. These add the word, line and history
-  # moves for the modified keys Windows Terminal sends.
-  programs.readline = {
-    enable = true;
-    bindings = {
-      "\\e[1;5D" = "backward-word"; # Ctrl+Left
-      "\\e[1;5C" = "forward-word"; # Ctrl+Right
-      "\\e[1;3D" = "backward-word"; # Alt+Left
-      "\\e[1;3C" = "forward-word"; # Alt+Right
-      "\\e[1;2D" = "backward-word"; # Shift+Left
-      "\\e[1;2C" = "forward-word"; # Shift+Right
-      "\\e[H" = "beginning-of-line"; # Home (normal mode)
-      "\\eOH" = "beginning-of-line"; # Home (application mode)
-      "\\e[F" = "end-of-line"; # End (normal mode)
-      "\\eOF" = "end-of-line"; # End (application mode)
-      "\\e[3~" = "delete-char"; # Delete
-      "\\e[3;5~" = "kill-word"; # Ctrl+Delete
-      "\\e\\C-?" = "backward-kill-word"; # Alt+Backspace
-      "\\C-h" = "backward-kill-word"; # Ctrl+Backspace (WT sends bare ^H)
-      "\\e[1;2A" = "previous-history"; # Shift+Up
-      "\\e[1;2B" = "next-history"; # Shift+Down
-    };
-  };
 
   # ssh-agent as a systemd user unit, socket at $XDG_RUNTIME_DIR/ssh-agent.
   # The module exports SSH_AUTH_SOCK from the generated shell startup files

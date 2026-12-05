@@ -31,7 +31,7 @@
     thom = {
       isNormalUser = true;
       extraGroups = ["wheel"];
-      shell = pkgs.bashInteractive;
+      shell = pkgs.zsh;
       linger = true;
     };
   };

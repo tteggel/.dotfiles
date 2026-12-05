@@ -53,8 +53,13 @@ in {
   # `extraInputs` go on the PATH of everything Codex runs (doc-skill tools).
   wrapper = pkgs.writeShellApplication {
     name = "codex";
-    # agentDirenv.bash first: Codex runs commands with the first bash on PATH.
+    # agentDirenv.bash first: Codex runs commands with the first bash on PATH
+    # (home/agent-direnv.nix). SHELL names it too, for what those commands
+    # start: agents get bash, not the login shell (home/shell.nix).
     runtimeInputs = [ agentDirenv.bash codex ] ++ extraInputs;
-    text = ''exec codex ${lib.escapeShellArgs (lib.concatMap (kv: [ "-c" kv ]) (mcp.codexConfig ++ overrides))} "$@"'';
+    text = ''
+      export SHELL=${agentDirenv.bash}/bin/bash
+      exec codex ${lib.escapeShellArgs (lib.concatMap (kv: [ "-c" kv ]) (mcp.codexConfig ++ overrides))} "$@"
+    '';
   };
 }

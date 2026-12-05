@@ -27,7 +27,8 @@
   envOverlay = builtins.toJSON { models.default_reasoning_effort = reasoningEffort; };
 in {
   # The wrapper, not the shell profile, sets both variables, so Grok started
-  # from a Rex action or any other non-interactive launcher gets them too.
+  # from a Rex action or any other non-interactive launcher gets them too. It
+  # also sets SHELL: agents get bash, not the login shell (home/shell.nix).
   # `extraInputs` go on the PATH of everything Grok runs (doc-skill tools).
   # The package's other commands (its `agent` launcher) stay as they are.
   wrapper = pkgs.symlinkJoin {
@@ -36,6 +37,7 @@ in {
     nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
     postBuild = ''
       wrapProgram $out/bin/grok \
+        --set SHELL ${pkgs.bashInteractive}/bin/bash \
         --set GROK_CONFIG ${lib.escapeShellArg envOverlay} \
         --set GROK_AUTO_COMPACT_THRESHOLD_PERCENT ${toString autoCompactThresholdPercent} \
         ${lib.optionalString (extraInputs != [ ]) "--prefix PATH : ${lib.makeBinPath extraInputs}"}

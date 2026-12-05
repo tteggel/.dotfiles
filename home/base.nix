@@ -61,8 +61,8 @@ in {
   };
 
   # Interactive shells only: Rex sets its own BROWSER for the programs it
-  # starts directly.
-  programs.bash.initExtra = lib.mkBefore ''
+  # starts directly. Before the login flows, which open GitHub's login page.
+  programs.zsh.initContent = lib.mkBefore ''
     export BROWSER=open-browser
   '';
 

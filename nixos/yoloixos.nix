@@ -15,7 +15,7 @@
   users.users = {
     agent = {
       isNormalUser = true;
-      shell = pkgs.bashInteractive;
+      shell = pkgs.zsh;
       linger = true;
     };
   };

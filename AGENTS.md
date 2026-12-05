@@ -57,10 +57,12 @@ its binding table also generates Ctrl+Shift+/ help.
 - `wsl-spawn` imports and launches a fresh seed distro.
 - `zed` and `open-browser` launch Windows applications from WSL.
 
-The login shell is bash, the shell agents write and run commands in, with
-Starship, Zoxide and fzf. Environment variables are Home Manager session
-variables, which every login shell loads, including the ones Rex starts pane
-commands through.
+The login shell is zsh, with autosuggestions, syntax highlighting, Starship,
+Zoxide and fzf (`home/shell.nix`). Agents get bash, the shell they write
+commands for: every agent wrapper sets `SHELL` to bash, and bash keeps no
+aliases or prompt. Environment variables are Home Manager session variables,
+which both shells' login startup loads, including the login shells Rex starts
+pane commands through; interactive settings go in zsh.
 `EDITOR` / `VISUAL` use Helix; `MANPAGER` uses bat. `NODE_OPTIONS` preloads
 `config/node/ipv4-listen.js` so host-less Node listeners bind IPv4; see the
 README's WSL networking section. Agent wrappers load direnv without relying
