@@ -19,7 +19,7 @@ directory is measured in a thread with a time budget. Off screen, a strip
 starts nothing, and in a background tab it waits for a tab switch rather
 than reading every view change.
 """
-import datetime, fcntl, hashlib, json, os, re, select, shutil, signal, stat, subprocess, sys, threading, time, unicodedata
+import datetime, fcntl, hashlib, json, os, re, select, shutil, signal, stat, subprocess, sys, threading, time, tomllib, unicodedata
 
 REFRESH = 5       # seconds between Git and directory reads while on screen
 GIT_FRESH = 1     # a Git read this recent also serves a strip that just appeared
@@ -396,7 +396,7 @@ def git_read(root):
     if g.returncode != 0 or not g.stdout.startswith("# branch."):
         return None
     info = parse_git(g.stdout)
-    info["operation"] = git_operation(root)
+    info["operation"], info["root"] = git_operation(root), root
     return info
 
 
@@ -562,12 +562,48 @@ def duration(seconds):
     return f"{seconds // 3600}h{seconds % 3600 // 60:02d}m"
 
 
-def short_path(cwd, home):
-    """The directory, from its full ~ form to fish-style initials to its name alone."""
-    shown = '~' + cwd[len(home):] if home and (cwd == home or cwd.startswith(home + '/')) else cwd
-    parts = shown.split("/")
-    initials = [p[:2] if p.startswith(".") else p[:1] for p in parts[:-1]]
-    return [shown, "/".join(initials + parts[-1:]), "…/" + (os.path.basename(cwd.rstrip("/")) or "/")]
+# Directories show as the Starship prompt's directory module shows them, with
+# its settings from starship.toml, or Starship's defaults without one.
+PROMPT = {"truncation_length": 3, "truncate_to_repo": True, "truncation_symbol": "",
+          "home_symbol": "~", "substitutions": {}}
+
+
+def prompt_settings():
+    path = os.environ.get("STARSHIP_CONFIG") or os.path.expanduser("~/.config/starship.toml")
+    try:
+        with open(path, "rb") as f:
+            directory = tomllib.load(f).get("directory", {})
+    except (OSError, ValueError):
+        directory = {}
+    return {key: directory.get(key, default) for key, default in PROMPT.items()}
+
+
+def short_path(cwd, home, root, prompt=PROMPT):
+    """The directory as the prompt shows it, then with fewer directories.
+
+    Inside a repository other than home, the path starts at the repository's
+    name; otherwise home is the home symbol. Substitutions replace text in
+    that, and only the last truncation_length directories are kept, after
+    the truncation symbol. Each narrower form keeps one directory fewer."""
+    if prompt["truncate_to_repo"] and root and root != home and (cwd == root or cwd.startswith(root + "/")):
+        shown, contracted = os.path.basename(root) + cwd[len(root):], True
+    elif home and (cwd == home or cwd.startswith(home + "/")):
+        shown, contracted = prompt["home_symbol"] + cwd[len(home):], False
+    else:
+        shown, contracted = cwd, False
+    for old, new in prompt["substitutions"].items():
+        shown = shown.replace(old, new)
+    absolute = shown.startswith("/")
+    parts = [part for part in shown.split("/") if part] if absolute else shown.split("/")
+    variants = []
+    for keep in range(max(1, prompt["truncation_length"]), 0, -1):
+        if len(parts) > keep:
+            path = prompt["truncation_symbol"] + "/".join(parts[-keep:])
+        else:
+            path = (prompt["truncation_symbol"] if contracted else "") + shown
+        if path not in variants:
+            variants.append(path)
+    return variants
 
 
 def as_list(value):
@@ -716,7 +752,9 @@ def segments(s, now):
         code = process["last_exit"]["exit_code"]
         out.append((92, [[(f"exited {code}", RED if code else DIM)]]))
     if cwd:
-        out.append((50, [[(path, BLUE)] for path in short_path(cwd, process.get("home", ""))]))
+        root = (s.get("git") or {}).get("root")
+        paths = short_path(cwd, process.get("home", ""), root, s.get("prompt") or PROMPT)
+        out.append((50, [[(path, BLUE)] for path in paths]))
     directory = directory_segment(s.get("directory"))
     if directory:
         out.append((70, directory))
@@ -807,6 +845,7 @@ def main():
     pending = b""
     visible = focused = attached = False
     process, report, git, read_at = {}, {}, None, None
+    prompt = prompt_settings()
     directory, browsing = Directory(wake_w), False
 
     def foreground():
@@ -814,7 +853,7 @@ def main():
         return process.get("foreground") or process.get("child") or {}
 
     def draw():
-        state = {"label": label, "process": process, "report": report, "git": git,
+        state = {"label": label, "process": process, "report": report, "git": git, "prompt": prompt,
                  "directory": directory.measure if browsing else None}
         alerts = report.get("alerts") if isinstance(report.get("alerts"), dict) else {}
         mark = alert_color(alerts, understand(process, report)[1])

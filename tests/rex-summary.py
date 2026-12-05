@@ -169,15 +169,51 @@ class Layout(unittest.TestCase):
         report = {"records": [{"state": "blocked", "kind": "permission", "owner": {"pid": 20}}],
                   "title": {"title": "A long conversation title", "owner": {"pid": 20}}}
         process = {"foreground": claude, "home": "/home/u"}
-        self.assertEqual(strip(66, label="Claude", process=process, report=report),
-                         "  claude  ▲ needs permission  A long conversation title  ~/s/app")
+        prompt = summary.PROMPT | {"truncation_symbol": "…/"}
+        self.assertEqual(strip(66, label="Claude", process=process, report=report, prompt=prompt),
+                         "  claude  ▲ needs permission  A long conversation title  …/app")
         # The directory and then the title go before the status shortens.
         self.assertEqual(strip(44, label="Claude", process=process, report=report),
                          "  claude  ▲ needs permission")
 
-    def test_directory_paths_shorten_fish_style(self):
-        self.assertEqual(summary.short_path("/home/u/src/github.com/me/.dotfiles", "/home/u"),
-                         ["~/src/github.com/me/.dotfiles", "~/s/g/m/.dotfiles", "…/.dotfiles"])
+    def test_directory_paths_follow_the_prompt(self):
+        prompt = summary.PROMPT | {"truncation_symbol": "…/", "substitutions": {"src": "S"}}
+        repo = "/home/u/src/github.com/me/.dotfiles"
+        cases = [
+            # Home is ~, and only the last three directories are kept.
+            (("/home/u", "/home/u", None), ["~"]),
+            (("/home/u/src/github.com", "/home/u", None), ["~/S/github.com", "…/S/github.com", "…/github.com"]),
+            (("/home/u/src/github.com/me", "/home/u", None), ["…/S/github.com/me", "…/github.com/me", "…/me"]),
+            # A repository starts the path, after the truncation symbol.
+            ((repo, "/home/u", repo), ["…/.dotfiles"]),
+            ((repo + "/config/rex", "/home/u", repo), ["…/.dotfiles/config/rex", "…/config/rex", "…/rex"]),
+            ((repo + "/a/b/c", "/home/u", repo), ["…/a/b/c", "…/b/c", "…/c"]),
+            # Home as a repository is still home.
+            (("/home/u/x", "/home/u", "/home/u"), ["~/x", "…/x"]),
+            (("/nix/store", "/home/u", None), ["/nix/store", "…/store"]),
+            (("/", "/home/u", None), ["/"]),
+        ]
+        for args, expected in cases:
+            with self.subTest(cwd=args[0]):
+                self.assertEqual(summary.short_path(*args, prompt), expected)
+
+    def test_prompt_settings_come_from_starship(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp, "starship.toml")
+            config.write_text('[directory]\ntruncation_length = 2\ntruncation_symbol = "…/"\n'
+                              '[directory.substitutions]\n"src" = "S"\n')
+            old = os.environ.get("STARSHIP_CONFIG")
+            os.environ["STARSHIP_CONFIG"] = str(config)
+            try:
+                self.assertEqual(summary.prompt_settings(), summary.PROMPT | {
+                    "truncation_length": 2, "truncation_symbol": "…/", "substitutions": {"src": "S"}})
+                os.environ["STARSHIP_CONFIG"] = str(Path(tmp, "missing.toml"))
+                self.assertEqual(summary.prompt_settings(), summary.PROMPT)
+            finally:
+                if old is None:
+                    os.environ.pop("STARSHIP_CONFIG")
+                else:
+                    os.environ["STARSHIP_CONFIG"] = old
 
 
 class Directory(unittest.TestCase):

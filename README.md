@@ -195,7 +195,9 @@ and paste retain Rex's native Windows behavior outside lock.
   ports, and a title that says more than the program and directory. A `●`
   marks alerts (a notification, a bell, or a status that waits, fails or ends
   work) that arrived while nobody could see the tool, until it is next seen
-  with the app attached. Each strip also shows the directory and Git: branch,
+  with the app attached. Each strip also shows the directory, shortened as
+  the Starship prompt shortens it (its `[directory]` settings in
+  `starship.toml`, then fewer directories in a narrow strip), and Git: branch,
   upstream distance, changes by kind, stashes and any rebase or merge; a file
   manager's strip counts the directory's entries and its disk usage, measured
   in a thread for at most half a second. A strip redraws when its tool's
