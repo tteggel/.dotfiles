@@ -30,7 +30,7 @@
   # as well.
   # `-c` outranks config.toml, so each launch starts here even after /model
   # saves a different pick there.
-  model = "gpt-6.1-sol";
+  model = "gpt-6.2-sol";
   reasoningEffort = "xhigh";
 
   # Passed as `-c` rather than written to ~/.codex/config.toml. home-manager's
