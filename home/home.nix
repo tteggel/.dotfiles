@@ -55,9 +55,15 @@
   # minute, and a later bind of a different IPv4 address on that port is
   # silently moved to a random port, so the redirect to localhost:9005 finds
   # nothing. Probing only 127.0.0.1 keeps the probe and the listener identical.
+  # The login page opens through the `open` package, which ignores $BROWSER
+  # and on WSL runs cmd.exe, which is not on PATH here, so it never opened by
+  # itself. With $BROWSER set it goes there instead: rex-open in Rex panes,
+  # Chrome's bookcreator.dev profile from gcloud-reauth.
   firebase-tools = pkgs.firebase-tools.overrideAttrs (old: {
     postInstall = (old.postInstall or "") + ''
       substituteInPlace "$out/lib/node_modules/firebase-tools/lib/auth.js" \
+        --replace-fail 'opn(url).catch(' \
+                       '(process.env.BROWSER ? new Promise((resolve, reject) => { const child = require("child_process").spawn(process.env.BROWSER, [url], { stdio: "ignore", detached: true }); child.once("error", reject); child.once("spawn", resolve); child.unref(); }) : opn(url)).catch(' \
         --replace-fail 'server.listen(port, () => {' \
                        'server.listen(port, "127.0.0.1", () => {' \
         --replace-fail 'const getPort = portfinder.getPortPromise;' \

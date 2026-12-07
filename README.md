@@ -326,6 +326,18 @@ it lists only listening sockets. Don't connect to the callback port while a logi
 is waiting, because gcloud serves only one request. On an unpatched build,
 change `localhost` to `127.0.0.1` in the hanging tab's URL.
 
+Neither CLI opens its login page by itself in a Rex pane. On Linux, gcloud
+launches a browser only when `DISPLAY`, `WAYLAND_DISPLAY` or `MIR_SOCKET` is set.
+Otherwise it prints a link and asks for a pasted code. The Rex service sets none
+of these, so `gcloud-reauth` sets `DISPLAY` to WSLg's `:0`. Firebase opens its
+page through the `open` package, which ignores `$BROWSER` and runs `cmd.exe`,
+which is not on PATH. `home/home.nix` therefore patches Firebase to use
+`$BROWSER` when it is set. `gcloud-reauth` sets `BROWSER=open-browser` and
+`CHROME_PROFILE=bookcreator.dev`, so all three logins open in that Windows Chrome
+profile, regardless of which profile had focus last. `open-browser` looks up the
+profile's directory by name in Chrome's `Local State`. If no profile has that
+name, it opens the page without choosing a profile.
+
 Node dev servers hit the same wall. `listen(port)` with no host binds `[::]`, so
 Windows Chrome gets `ERR_CONNECTION_REFUSED` from, for example,
 `https://app-local.dev.bookcreator.com:3000`. `config/node/ipv4-listen.js` is
