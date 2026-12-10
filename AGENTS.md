@@ -55,6 +55,8 @@ its binding table also generates Ctrl+Shift+/ help.
   It refuses a profile logged in with the other account; the work account is
   known only by its hash. `~/.claude` stays empty because Cursor reads it.
 - `gcloud-switch`, `gcloud-reauth`, `gcloud-iap-ssh` provide GCP helpers.
+  `gcloud-reauth` opens its logins in Windows Chrome's bookcreator.dev
+  profile (`CHROME_PROFILE`, read by `open-browser`).
 - `wsl-spawn` imports and launches a fresh seed distro.
 - `zed` and `open-browser` launch Windows applications from WSL.
 

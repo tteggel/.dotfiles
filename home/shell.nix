@@ -16,6 +16,10 @@
   xdg.configFile."node/ipv4-listen.js".source = ../config/node/ipv4-listen.js;
   home.sessionVariables.NODE_OPTIONS =
     "--require=${config.xdg.configHome}/node/ipv4-listen.js\${NODE_OPTIONS:+ $NODE_OPTIONS}";
+  # The same for Java, whose servers (the Firebase emulators among them) also
+  # bind dual-stack [::] by default. The JVM notes the variable on stderr.
+  home.sessionVariables.JAVA_TOOL_OPTIONS =
+    "-Djava.net.preferIPv4Stack=true\${JAVA_TOOL_OPTIONS:+ $JAVA_TOOL_OPTIONS}";
 
   # Two shells: zsh is the login shell people type in, and bash is the shell
   # agents get, since they write bash. Each agent wrapper sets SHELL to bash

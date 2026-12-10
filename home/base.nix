@@ -4,6 +4,7 @@
   nixSettings = import ../nixos/nix-settings.nix { inherit lib inputs; };
   open-browser = pkgs.writeShellApplication {
     name = "open-browser";
+    runtimeInputs = [ pkgs.jq ];
     text = builtins.readFile ../scripts/open-browser.sh;
   };
   # Tools that exec `xdg-open` directly (ignoring $BROWSER) get a working one.
