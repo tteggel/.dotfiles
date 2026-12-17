@@ -1,8 +1,8 @@
 {
   "brain": {
     "channel": "nightly",
-    "version": "0.6.0-nightly.202612080617.14ac3a98",
-    "hash": "sha256-L4Kt0RExQkNPUJ/NtO1559Ht5f3bPO3pj6d0BjENvNE="
+    "version": "0.6.0-nightly.202612150622.22e5bdfa",
+    "hash": "sha256-dnMrqY9hMPHmU7dBlgGY4wxQG6g6BfrCZvVqhUzJDCs="
   },
   "graph": {
     "version": "0.6.0",
