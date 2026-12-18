@@ -109,9 +109,10 @@ systemctl --user status rex.service
 journalctl --user -u rex.service
 ```
 
-Add `http://127.0.0.1:7297` as a remote host in the Windows Rex app. Consomme
-shares IPv4 localhost with Windows. The listener has no authentication; keep it
-on `127.0.0.1`.
+Home Manager pre-adds `thixos` at `http://127.0.0.1:7297` to the Windows Rex
+app's remote hosts. An existing saved entry with the same host ID takes
+precedence and keeps its display name. Consomme shares IPv4 localhost with
+Windows. Keep the unauthenticated listener on `127.0.0.1`.
 
 ### Updating and restarting
 

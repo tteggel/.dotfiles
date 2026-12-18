@@ -4,6 +4,7 @@
 # Windows with WSL tools".
 { config, pkgs, lib, inputs, ... }: let
   rex = config.services.rex.package;
+  wslRexEndpoint = "http://127.0.0.1:7297";
   reloadRex = pkgs.writeShellApplication {
     name = "reload-rex";
     runtimeInputs = [ rex pkgs.jq ];
@@ -14,7 +15,7 @@ in {
 
   services.rex = {
     enable = true;
-    extraListen = [ "http://127.0.0.1:7297" ];
+    extraListen = [ wslRexEndpoint ];
     allowAnonymous = true;
     environment.PATH = "${config.home.profileDirectory}/bin:/run/wrappers/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin";
   };
@@ -61,6 +62,7 @@ in {
       [ -d "$rex_dir" ] || continue
       [ -w "$user_dir/AppData/Roaming" ] || continue
       install -D -m 0644 ${pkgs.replaceVars ../config/rex/windows.lua {
+        inherit wslRexEndpoint;
         workspace = builtins.readFile ../config/rex/init.lua;
       }} "$user_dir/AppData/Roaming/rex/init.lua"
       [ -w "$rex_dir" ] || continue

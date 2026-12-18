@@ -11,7 +11,13 @@ warn() { printf 'Warning: %s\n' "$*" >&2; }
 # Explicit executable paths also support Windows installs outside the default.
 windows_servers=("$@")
 if [ "${#windows_servers[@]}" -eq 0 ]; then
-  windows_servers=(/mnt/c/Users/*/AppData/Local/Superlogical/Rex/bin/rex-server.exe)
+  for bin_dir in /mnt/c/Users/*/AppData/Local/Superlogical/Rex/bin; do
+    if [ -x "$bin_dir/rex.exe" ]; then
+      windows_servers+=("$bin_dir/rex.exe")
+    elif [ -x "$bin_dir/rex-server.exe" ]; then
+      windows_servers+=("$bin_dir/rex-server.exe")
+    fi
+  done
 fi
 for windows_server in "${windows_servers[@]}"; do
   [ -x "$windows_server" ] || continue

@@ -1,6 +1,14 @@
 -- Windows preview loads its palette from the local server, even on a WSL host.
 -- Register the shared actions here and run their implementations on that host.
 -- Home Manager embeds init.lua below so this file has no WSL filesystem dependency.
+
+-- Reuse the saved Windows host ID so the existing entry takes precedence.
+rex.host{
+  id = "host:01a246e1-05a6-78c1-a8b6-acde6a721ff7",
+  label = "thixos",
+  endpoint = "@wslRexEndpoint@",
+}
+
 local function configure(...)
 @workspace@
 end
