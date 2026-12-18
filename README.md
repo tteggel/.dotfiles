@@ -233,7 +233,7 @@ and paste retain Rex's native Windows behavior outside lock.
   that is an accordion too), or by widening or narrowing a column it fills.
   Closing an open tool gives its space to one other: the tool still open, or
   else the one above it. A new pane (Ctrl+Shift+N) opened from a tool joins the
-  tools as a terminal below it, numbered from Terminal 2, and takes the largest
+  tools as a terminal below it, numbered from zsh 2, and takes the largest
   tool's space; closing it hands the space back. Elsewhere Ctrl+Shift+N splits
   the focused pane as Rex does.
 - Accordions are edited like paredit lists. Slurp (Ctrl+Alt+Shift+0, 9, comma,
@@ -249,7 +249,7 @@ and paste retain Rex's native Windows behavior outside lock.
   splits as rows and columns; only each member's accordion ID is saved, so
   two accordions can share a column. The
   palette's **Describe workspace layout** writes the result in the tests'
-  notation, such as `(row (col Claude Codex) (acc Git* Yazi Terminal))`, where
+  notation, such as `(row (col Claude Codex) (acc Git* Yazi zsh))`, where
   `*` marks an open member. Opposite resize
   and swap steps retrace exact previous layouts, even across reloads and
   reconnects; any other layout change starts a new sequence. Closing a summary

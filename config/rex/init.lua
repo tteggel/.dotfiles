@@ -9,7 +9,7 @@ local default_strip_height = 0.015
 -- Each keyboard resize moves a divider this far, within these ratio limits.
 local resize_step = 0.05
 local min_ratio, max_ratio = 0.04, 0.96
-local tool_labels = { "Git", "Yazi", "Terminal" }
+local tool_labels = { "Git", "Yazi", "zsh" }
 
 -- Whether a member of workspace w this tall is a strip.
 local function is_collapsed(w, height)
@@ -461,7 +461,7 @@ local function apply_heights(w, a, heights)
 end
 
 -- The model in the tests' notation, such as
---   (row (col Claude Codex) (acc Git* Yazi Terminal))
+--   (row (col Claude Codex) (acc Git* Yazi zsh))
 -- where * marks an open member, not collapsed to a strip. A column that is
 -- all one accordion is written as just the accordion, and the wrapper
 -- around the layout as its one child.
@@ -904,13 +904,13 @@ action{
   end,
 }
 
--- The first free "Terminal N" label, numbering from 2 after the original.
+-- The first free "zsh N" label, numbering from 2 after the original.
 local function new_terminal_label(ws)
   local used = {}
   for _, member in pairs(ws.members) do used[member.label] = true end
   local n = 2
-  while used["Terminal " .. n] do n = n + 1 end
-  return "Terminal " .. n
+  while used["zsh " .. n] do n = n + 1 end
+  return "zsh " .. n
 end
 
 -- With focus in an accordion, a new terminal joins it below the focused
@@ -1317,7 +1317,7 @@ end
 
 action{
   name = "code_layout",
-  title = "Coding workspace: Claude, Codex / Cursor, Git, Yazi, terminal",
+  title = "Coding workspace: Claude, Codex / Cursor, Git, Yazi, zsh",
   category = "Development",
   args = { cwd = "string?", client_id = "string?" },
   run = function(ctx, args)
@@ -1343,11 +1343,11 @@ action{
           pane("Git", cwd, { "lazygit" }),
           rex.layout.vertical(0.5,
             pane("Yazi", cwd, { "yazi" }),
-            pane("Terminal", cwd)))),
+            pane("zsh", cwd)))),
     })
     local w = open_workspace({ session_id = ctx.session_id, block_id = result.block_ids[1] })
     update_workspace(w, function()
-      -- Git, Yazi and the terminal, the layout's last three blocks, form an accordion.
+      -- Git, Yazi and zsh, the layout's last three blocks, form an accordion.
       local acc = new_accordion(w)
       w.ws.strip, w.strip = strip, strip
       for i, label in ipairs(tool_labels) do
@@ -1612,9 +1612,9 @@ local bindings = {
   { "ctrl+shift+]", "client.tab.next" },
   { "ctrl+shift+o", "code_project", help = "Project picker" },
   "Coding tools",
-  { "ctrl+alt+shift+1", "code_tool_git", help = "Expand Git / Yazi / Terminal" },
+  { "ctrl+alt+shift+1", "code_tool_git", help = "Expand Git / Yazi / zsh" },
   { "ctrl+alt+shift+2", "code_tool_yazi" },
-  { "ctrl+alt+shift+3", "code_tool_terminal" },
+  { "ctrl+alt+shift+3", "code_tool_zsh" },
   { "ctrl+shift+enter", "code_tool_expand", help = "Expand focused tool" },
   { "ctrl+alt+shift+up", "workspace_resize_height", { direction = "up" },
     help = "Move horizontal divider" },

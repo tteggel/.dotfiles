@@ -127,17 +127,17 @@ class Workspace(unittest.TestCase):
         layout = split("horizontal", .55,
                        split("vertical", .5, tool("Claude"), tool("Codex")),
                        split("vertical", .97, tool("Git"),
-                             split("vertical", .5, tool("Yazi"), tool("Terminal"))))
+                             split("vertical", .5, tool("Yazi"), tool("zsh"))))
         result = api("session.create", label="rex-layout-regression",
                      initial_windows=[{"window_label": "disposable", "layout": layout}])
         self.sid = result["session_id"]
         self.ids = self.placed()
         self.pids = {label: self.process(bid)["child"]["pid"] for label, bid in self.ids.items()}
-        # Git, Yazi and Terminal form an accordion, recorded as the coding
+        # Git, Yazi and zsh form an accordion, recorded as the coding
         # workspace records its tools.
         state = Path(self.env["REX_WORKSPACE_STATE"])
         state.mkdir()
-        members = {self.ids[label]: {"label": label, "acc": 1} for label in ["Git", "Yazi", "Terminal"]}
+        members = {self.ids[label]: {"label": label, "acc": 1} for label in ["Git", "Yazi", "zsh"]}
         (state / f"{self.sid}.json").write_text(json.dumps({"windows": {self.window()["window_id"]: {
             "members": members, "last_accordion": 1, "history": []}}}))
 
@@ -154,7 +154,7 @@ class Workspace(unittest.TestCase):
     def rects(self, window=None):
         return rects((window or self.window())["layers"][0]["layout"])
 
-    def action(self, name, label="Terminal", **args):
+    def action(self, name, label="zsh", **args):
         bid = self.placed()[label]
         return rex("do", "-s", self.sid, "-b", bid, str(CONFIG), "--action", name,
                    "--args", json.dumps(args), "--json", env=self.env)
@@ -218,13 +218,13 @@ class Workspace(unittest.TestCase):
 
     def test_resize_round_trip_including_limits(self):
         self.action("code_tool_git", "Git")
-        self.assert_round_trip("workspace_resize", "Terminal", {"grow": True}, {"grow": False})
+        self.assert_round_trip("workspace_resize", "zsh", {"grow": True}, {"grow": False})
         self.assert_alive()
 
     def test_move_round_trip_at_edges(self):
         self.action("code_tool_git", "Git")
         for label, forward, back in [("Claude", "right", "left"),
-                                     ("Terminal", "up", "down"),
+                                     ("zsh", "up", "down"),
                                      ("Yazi", "left", "right")]:
             with self.subTest(label=label, forward=forward):
                 self.assert_round_trip("workspace_move", label, {"direction": forward},
@@ -236,8 +236,8 @@ class Workspace(unittest.TestCase):
         placed = self.placed()
         self.assertNotEqual(placed["Yazi"], self.ids["Yazi"],
                             "collapsed content should be replaced by a summary")
-        self.assertNotEqual(placed["Terminal"], self.ids["Terminal"])
-        for label in ["Yazi", "Terminal"]:
+        self.assertNotEqual(placed["zsh"], self.ids["zsh"])
+        for label in ["Yazi", "zsh"]:
             # The probe programs are named python.
             wait_for(lambda: screen(self.sid, placed[label]),
                      lambda content: "python" in content and self.repo.name in content,
@@ -249,11 +249,11 @@ class Workspace(unittest.TestCase):
     def test_strips_fit_one_text_row_of_the_screen(self):
         self.action("code_tool_git", "Git")
         # The app sizes panes before strips start; wait until they listen.
-        for label in ["Yazi", "Terminal"]:
+        for label in ["Yazi", "zsh"]:
             wait_for(lambda: screen(self.sid, self.placed()[label]), lambda content: "python" in content,
                      f"{label} summary never started")
         def fitted(expected):
-            heights = lambda: self.heights("Git", "Yazi", "Terminal")
+            heights = lambda: self.heights("Git", "Yazi", "zsh")
             wait_for(heights, lambda h: all(abs(a - b) < 1e-4 for a, b in zip(h, expected)),
                      f"strips never fitted {expected}")
         def screen_with(rows, cell):
@@ -269,11 +269,11 @@ class Workspace(unittest.TestCase):
         fitted([.959, .0205, .0205])
         # Later edits keep the fitted height.
         self.action("code_tool_yazi", "Git")
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.0205, .959, .0205])
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.0205, .959, .0205])
         self.assert_alive()
 
     def test_focus_does_not_erase_manual_heights(self):
-        self.action("workspace_resize", "Terminal", grow=True)
+        self.action("workspace_resize", "zsh", grow=True)
         before = self.fingerprint()
         self.action("workspace_focus", "Yazi", direction="down")
         self.assertEqual(self.fingerprint(), before,
@@ -309,10 +309,10 @@ return true
         placed = self.placed()
         r = self.rects()
         self.assertEqual(placed["Git"], self.ids["Git"])
-        for label, height in [("Git", .97), ("Yazi", .015), ("Terminal", .015)]:
+        for label, height in [("Git", .97), ("Yazi", .015), ("zsh", .015)]:
             self.assertAlmostEqual(r[placed[label]][3], height)
         self.assertNotEqual(placed["Yazi"], self.ids["Yazi"])
-        self.assertNotEqual(placed["Terminal"], self.ids["Terminal"])
+        self.assertNotEqual(placed["zsh"], self.ids["zsh"])
         self.assert_alive()
 
     def test_queued_focus_resolves_replaced_live_and_summary_blocks(self):
@@ -320,7 +320,7 @@ return true
         stale = {"Git": self.placed()["Git"], "Yazi": self.placed()["Yazi"]}
         self.action("code_tool_yazi", "Git")
         # Both IDs have now been detached by an earlier key's expansion.
-        for label, target in [("Git", "Yazi"), ("Yazi", "Terminal")]:
+        for label, target in [("Git", "Yazi"), ("Yazi", "zsh")]:
             with self.subTest(source=label):
                 rex("do", "-s", self.sid, "-b", stale[label], str(CONFIG),
                     "--action", "workspace_focus", "--args",
@@ -334,7 +334,7 @@ return true
         self.action("code_tool_yazi", "Git")
         for label, direction in [("Yazi", "left"), ("Claude", "down"), ("Codex", "right")]:
             self.action("workspace_focus", label, direction=direction)
-        # The Terminal strip Rex focused on the way must not expand afterwards.
+        # The zsh strip Rex focused on the way must not expand afterwards.
         time.sleep(.5)
         self.assertEqual(self.window()["focused_block_id"], self.ids["Yazi"])
         r = self.rects()
@@ -343,24 +343,24 @@ return true
 
     def test_entering_the_tools_returns_to_the_last_open_split(self):
         self.action("code_tool_yazi", "Git")
-        self.action("workspace_resize", "Terminal", grow=True)
+        self.action("workspace_resize", "zsh", grow=True)
         before = self.fingerprint()
         self.action("workspace_focus", "Yazi", direction="left")
         self.action("workspace_focus", "Codex", direction="right")
         self.assertEqual(self.window()["focused_block_id"], self.ids["Yazi"],
-                         "the open Terminal split is nearer, but Yazi was the tool left")
+                         "the open zsh split is nearer, but Yazi was the tool left")
         self.assertEqual(self.fingerprint(), before)
 
     def test_growing_collapsed_tool_opens_a_split(self):
         self.action("code_tool_git", "Git")
         self.action("workspace_resize", grow=True)
         r = self.rects()
-        self.assertAlmostEqual(r[self.ids["Terminal"]][3], .065)
+        self.assertAlmostEqual(r[self.ids["zsh"]][3], .065)
         self.assertAlmostEqual(r[self.ids["Git"]][3], .92)
         self.action("workspace_focus", "Git", direction="down")
         r = self.rects()
-        self.assertAlmostEqual(r[self.ids["Terminal"]][3], .065,
-                               msg="opening Yazi must preserve the Terminal split")
+        self.assertAlmostEqual(r[self.ids["zsh"]][3], .065,
+                               msg="opening Yazi must preserve the zsh split")
         self.assertAlmostEqual(r[self.ids["Yazi"]][3], .92)
         self.assert_alive()
 
@@ -378,42 +378,42 @@ return true
 
     def test_describe_writes_the_model(self):
         self.action("code_tool_git", "Git")
-        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git* Yazi Terminal))")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git* Yazi zsh))")
 
     def test_barf_and_slurp_undo_each_other(self):
         self.action("code_tool_git", "Git")
         before = self.describe()
         self.action("workspace_barf", "Git")
-        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Git* Yazi) Terminal))")
-        self.assertEqual(self.placed()["Terminal"], self.ids["Terminal"],
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Git* Yazi) zsh))")
+        self.assertEqual(self.placed()["zsh"], self.ids["zsh"],
                          "a barfed tool shows its program, not a summary")
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.485, .015, .5])
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.485, .015, .5])
         self.assertEqual(self.window()["focused_block_id"], self.ids["Git"])
         self.action("workspace_slurp", "Git", direction="down")
         self.assertEqual(self.describe(), before)
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.97, .015, .015])
-        self.assertNotEqual(self.placed()["Terminal"], self.ids["Terminal"])
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.97, .015, .015])
+        self.assertNotEqual(self.placed()["zsh"], self.ids["zsh"])
         self.assert_alive()
 
     def test_barf_and_slurp_at_the_top(self):
         self.action("code_tool_yazi", "Git")
         self.action("workspace_barf", "Yazi", edge="top")
-        self.assertEqual(self.describe(), "(row (col Claude Codex) (col Git (acc Yazi* Terminal)))")
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.5, .485, .015])
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (col Git (acc Yazi* zsh)))")
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.5, .485, .015])
         self.action("workspace_slurp", "Yazi", direction="up")
-        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git Yazi* Terminal))")
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.015, .97, .015])
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git Yazi* zsh))")
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.015, .97, .015])
         self.assert_alive()
 
     def test_slurp_from_the_side_and_barf_below(self):
         self.action("code_tool_git", "Git")
         # Beside Git, at the top, is Claude rather than Codex.
         self.assertEqual(self.action("workspace_slurp", "Git", direction="left"), {"slurped": "Claude"})
-        self.assertEqual(self.describe(), "(row Codex (acc Git* Yazi Terminal Claude))")
+        self.assertEqual(self.describe(), "(row Codex (acc Git* Yazi zsh Claude))")
         self.assertEqual(self.heights("Git", "Claude"), [.955, .015])
         self.assertEqual(self.window()["focused_block_id"], self.ids["Git"])
         self.action("workspace_barf", "Git")
-        self.assertEqual(self.describe(), "(row Codex (col (acc Git* Yazi Terminal) Claude))")
+        self.assertEqual(self.describe(), "(row Codex (col (acc Git* Yazi zsh) Claude))")
         # Claude takes half the column; Git, the largest member, gives it.
         self.assertEqual(self.heights("Git", "Claude"), [.47, .5])
         self.assertEqual(self.placed()["Claude"], self.ids["Claude"])
@@ -427,13 +427,13 @@ return true
         self.action("code_tool_git", "Git")
         self.assertEqual(self.action("workspace_wrap", "Claude"), {"wrapped": "Claude"})
         self.assertEqual(self.describe(),
-                         "(row (col (acc Claude*) Codex) (acc Git* Yazi Terminal))")
+                         "(row (col (acc Claude*) Codex) (acc Git* Yazi zsh))")
         self.action("workspace_slurp", "Claude", direction="down")
-        self.assertEqual(self.describe(), "(row (acc Claude* Codex) (acc Git* Yazi Terminal))")
+        self.assertEqual(self.describe(), "(row (acc Claude* Codex) (acc Git* Yazi zsh))")
         self.assertEqual(self.heights("Claude", "Codex"), [.985, .015])
         self.assertNotEqual(self.placed()["Codex"], self.ids["Codex"], "Codex collapses to a summary")
         self.action("workspace_splice", "Claude")
-        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git* Yazi Terminal))")
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git* Yazi zsh))")
         self.assertEqual(self.heights("Claude", "Codex"), [.5, .5])
         self.assertEqual(self.placed()["Codex"], self.ids["Codex"])
         self.assertEqual(self.window()["focused_block_id"], self.ids["Claude"])
@@ -443,73 +443,73 @@ return true
         self.action("code_tool_yazi", "Git")
         self.action("workspace_split", "Yazi")
         self.assertEqual(self.describe(),
-                         "(row (col Claude Codex) (col (acc Git*) (acc Yazi* Terminal)))")
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.4925, .4925, .015])
+                         "(row (col Claude Codex) (col (acc Git*) (acc Yazi* zsh)))")
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.4925, .4925, .015])
         # Focus crosses between them without collapsing either.
         self.action("workspace_focus", "Yazi", direction="up")
         self.assertEqual(self.window()["focused_block_id"], self.ids["Git"])
         self.action("workspace_focus", "Git", direction="down")
         self.assertEqual(self.window()["focused_block_id"], self.ids["Yazi"])
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.4925, .4925, .015])
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.4925, .4925, .015])
         self.action("workspace_join", "Yazi")
-        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git Yazi* Terminal))")
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.015, .97, .015])
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Git Yazi* zsh))")
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.015, .97, .015])
         self.assert_alive()
 
     def test_eject_the_focused_member(self):
         self.action("code_tool_git", "Git")
         self.action("workspace_eject", "Git")
-        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Yazi* Terminal) Git))")
-        self.assertEqual(self.heights("Yazi", "Terminal", "Git"), [.485, .015, .5])
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Yazi* zsh) Git))")
+        self.assertEqual(self.heights("Yazi", "zsh", "Git"), [.485, .015, .5])
         self.assertEqual(self.window()["focused_block_id"], self.ids["Git"])
         self.assert_alive()
 
     def test_new_pane_in_the_tools_joins_the_accordion(self):
         self.action("code_tool_git", "Git")
         added = self.action("workspace_new_pane", "Git")
-        self.assertEqual(added["tool"], "Terminal 2")
+        self.assertEqual(added["tool"], "zsh 2")
         self.assertEqual(self.column(),
-                         [("Git", .015, False), ("Terminal 2", .955, True),
-                          ("Yazi", .015, False), ("Terminal", .015, False)],
+                         [("Git", .015, False), ("zsh 2", .955, True),
+                          ("Yazi", .015, False), ("zsh", .015, False)],
                          "the new terminal opens expanded below Git, which collapses")
-        self.assertEqual(self.placed()["Terminal 2"], added["block_id"])
+        self.assertEqual(self.placed()["zsh 2"], added["block_id"])
         self.assertNotEqual(self.placed()["Git"], self.ids["Git"], "collapsed Git shows a summary")
         self.assertEqual(self.process(added["block_id"])["child"]["cwd"], str(self.repo))
         # It is one of the tools now: moving focus collapses and expands it.
-        self.action("workspace_focus", "Terminal 2", direction="up")
+        self.action("workspace_focus", "zsh 2", direction="up")
         self.assertEqual(self.placed()["Git"], self.ids["Git"])
-        strip = self.placed()["Terminal 2"]
+        strip = self.placed()["zsh 2"]
         self.assertNotEqual(strip, added["block_id"])
-        wait_for(lambda: screen(self.sid, strip), lambda c: "Terminal 2" in c,
+        wait_for(lambda: screen(self.sid, strip), lambda c: "zsh 2" in c,
                  "the new tool's strip never showed its summary")
         self.action("workspace_focus", "Git", direction="down")
-        self.assertEqual(self.placed()["Terminal 2"], added["block_id"])
+        self.assertEqual(self.placed()["zsh 2"], added["block_id"])
         # Another joins below it, and the column keeps every strip.
-        self.action("workspace_new_pane", "Terminal 2")
+        self.action("workspace_new_pane", "zsh 2")
         self.assertEqual([(label, height) for label, height, _ in self.column()],
-                         [("Git", .015), ("Terminal 2", .015), ("Terminal 3", .94),
-                          ("Yazi", .015), ("Terminal", .015)])
+                         [("Git", .015), ("zsh 2", .015), ("zsh 3", .94),
+                          ("Yazi", .015), ("zsh", .015)])
         self.assert_alive()
 
     def test_closing_an_added_tool_returns_its_space(self):
         self.action("code_tool_git", "Git")
         added = self.action("workspace_new_pane", "Git")
-        self.action("workspace_close", "Terminal 2")
+        self.action("workspace_close", "zsh 2")
         self.assertNotIn(added["block_id"],
                          {b["block_id"] for b in api("session.list_blocks", session_id=self.sid)["blocks"]})
         self.assertEqual(self.column(),
-                         [("Git", .97, True), ("Yazi", .015, False), ("Terminal", .015, False)])
+                         [("Git", .97, True), ("Yazi", .015, False), ("zsh", .015, False)])
         self.assertEqual(self.placed()["Git"], self.ids["Git"],
                          "Git's program, not its stretched summary, takes the space back")
         self.assert_alive()
 
     def test_closing_an_open_member_opens_one_other(self):
         # Rex gives a closed block's space to its sibling in the split tree,
-        # here the Yazi and Terminal pair, which would both open halfway.
+        # here the Yazi and zsh pair, which would both open halfway.
         self.action("code_tool_git", "Git")
         self.action("workspace_close", "Git")
-        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Yazi* Terminal))")
-        self.assertEqual(self.heights("Yazi", "Terminal"), [.985, .015])
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (acc Yazi* zsh))")
+        self.assertEqual(self.heights("Yazi", "zsh"), [.985, .015])
         self.assertEqual(self.window()["focused_block_id"], self.ids["Yazi"])
         self.assertEqual(self.placed()["Yazi"], self.ids["Yazi"])
 
@@ -517,8 +517,8 @@ return true
         self.action("code_tool_git", "Git")
         self.action("workspace_barf", "Git")
         self.action("workspace_close", "Git")
-        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Yazi*) Terminal))")
-        self.assertEqual(self.heights("Yazi", "Terminal"), [.5, .5])
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Yazi*) zsh))")
+        self.assertEqual(self.heights("Yazi", "zsh"), [.5, .5])
 
     def test_a_wrapped_pane_resizes_as_it_did(self):
         self.action("workspace_resize", "Claude", grow=True)
@@ -533,7 +533,7 @@ return true
         self.action("code_tool_git", "Git")
         self.action("workspace_barf", "Git")
         self.action("workspace_resize", "Git", grow=True)
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.535, .015, .45])
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.535, .015, .45])
         self.assertAlmostEqual(self.rects()[self.ids["Git"]][2], .45, msg="the column keeps its width")
         self.assert_round_trip("workspace_resize", "Git", {"grow": False}, {"grow": True})
         self.assert_alive()
@@ -543,9 +543,9 @@ return true
         self.action("code_tool_yazi", "Git")
         self.action("workspace_split", "Yazi")
         self.action("workspace_resize", "Git", grow=True)
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.5425, .4425, .015])
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.5425, .4425, .015])
         self.action("workspace_resize", "Yazi", grow=True)
-        self.assertEqual(self.heights("Git", "Yazi", "Terminal"), [.4925, .4925, .015])
+        self.assertEqual(self.heights("Git", "Yazi", "zsh"), [.4925, .4925, .015])
         self.assertAlmostEqual(self.rects()[self.ids["Git"]][2], .45, msg="the column keeps its width")
         self.assert_alive()
 
@@ -610,9 +610,9 @@ return queued
 
     def test_native_close_of_summary_closes_hidden_program(self):
         self.action("code_tool_git", "Git")
-        api("block.close", session_id=self.sid, block_id=self.placed()["Terminal"])
+        api("block.close", session_id=self.sid, block_id=self.placed()["zsh"])
         wait_for(lambda: api("session.list_blocks", session_id=self.sid)["blocks"],
-                 lambda blocks: self.ids["Terminal"] not in {b["block_id"] for b in blocks},
+                 lambda blocks: self.ids["zsh"] not in {b["block_id"] for b in blocks},
                  "closing a summary left its program detached and running")
         self.action("workspace_focus", "Git", direction="down")
         self.assertEqual(self.placed()["Yazi"], self.ids["Yazi"])
@@ -660,12 +660,12 @@ return queued
                  {"action": "workspace_slurp", "block_id": git, "args": {"direction": "down"}},
                  {"action": "workspace_eject", "block_id": git, "args": {}}]
         counts = self.count_requests(steps)
-        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Yazi* Terminal) Git))")
-        self.assertEqual(self.heights("Yazi", "Terminal", "Git"), [.485, .015, .5])
+        self.assertEqual(self.describe(), "(row (col Claude Codex) (col (acc Yazi* zsh) Git))")
+        self.assertEqual(self.heights("Yazi", "zsh", "Git"), [.485, .015, .5])
         limits = [
-            # Two dividers move, and Terminal's program replaces its summary.
+            # Two dividers move, and zsh's program replaces its summary.
             {"view": 3, "resize_pane": 2, "move_block": 1, "detach_block": 1},
-            # Terminal already shares the column: nothing moves but two dividers,
+            # zsh already shares the column: nothing moves but two dividers,
             # and the window is read again only after they move.
             {"view": 3, "resize_pane": 2, "move_block": 1, "detach_block": 1},
             # Open Git moves to the bottom and the dividers move once, to the
@@ -727,7 +727,7 @@ return queued
     # strips name them python, and show the repository's directory.
     def summaries_shown(self, *expected):
         placed = self.placed()
-        for label in ["Yazi", "Terminal"]:
+        for label in ["Yazi", "zsh"]:
             wait_for(lambda: screen(self.sid, placed[label], trim=True),
                      lambda c: "python" in c and "repo" in c and all(text in c for text in expected),
                      f"{label} summary never showed {expected}")
@@ -763,7 +763,7 @@ return queued
     def test_summaries_survive_another_session_ending(self):
         self.action("code_tool_git", "Git")
         placed = self.summaries_shown()
-        pids = {label: self.summary_pid(placed[label]) for label in ["Yazi", "Terminal"]}
+        pids = {label: self.summary_pid(placed[label]) for label in ["Yazi", "zsh"]}
         other = api("session.create", label="rex-summary-bystander",
                     initial_windows=[{"window_label": "bystander", "layout": pane("Bystander")}])
         api("session.destroy", session_id=other["session_id"])
@@ -789,13 +789,13 @@ return queued
     def test_crashed_summary_restarts_and_keeps_its_tool(self):
         self.action("code_tool_git", "Git")
         placed = self.summaries_shown()
-        crashed = self.summary_pid(placed["Terminal"])
+        crashed = self.summary_pid(placed["zsh"])
         os.kill(crashed, signal.SIGKILL)
-        wait_for(lambda: self.summary_pid(placed["Terminal"]), lambda pid: pid not in (None, crashed),
+        wait_for(lambda: self.summary_pid(placed["zsh"]), lambda pid: pid not in (None, crashed),
                  "a crashed summary did not start again", tries=50)
         # An action reconciles summaries with their tools.
         self.action("workspace_focus", "Git", direction="down")
-        self.assertEqual(self.placed()["Terminal"], placed["Terminal"],
+        self.assertEqual(self.placed()["zsh"], placed["zsh"],
                          "a crashed summary's strip must stay in the layout")
         self.assert_alive()
 
@@ -803,7 +803,7 @@ return queued
         self.action("code_tool_git", "Git")
         placed = self.summaries_shown()
         time.sleep(.5)
-        pids = {label: self.summary_pid(placed[label]) for label in ["Yazi", "Terminal"]}
+        pids = {label: self.summary_pid(placed[label]) for label in ["Yazi", "zsh"]}
         before = {label: reaped_child_cpu(pid) for label, pid in pids.items()}
         for _ in range(5):
             self.action("workspace_focus", "Claude", direction="down")
@@ -843,9 +843,9 @@ return queued
         """A zsh tool, collapsed to its strip: its live block and its strip."""
         self.action("code_tool_git", "Git")
         added = self.action("workspace_new_pane", "Git")
-        self.action("workspace_focus", "Terminal 2", direction="up")
-        strip = self.placed()["Terminal 2"]
-        wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "Terminal 2" in c,
+        self.action("workspace_focus", "zsh 2", direction="up")
+        strip = self.placed()["zsh 2"]
+        wait_for(lambda: screen(self.sid, strip, trim=True), lambda c: "zsh 2" in c,
                  "the shell's strip never showed")
         return added["block_id"], strip
 
@@ -863,9 +863,9 @@ return queued
                  "the strip never named the command or showed its notification")
         # Expanding the tool shows it, which clears its alerts.
         self.action("workspace_focus", "Git", direction="down")
-        self.assertEqual(self.placed()["Terminal 2"], live)
+        self.assertEqual(self.placed()["zsh 2"], live)
         time.sleep(.5)
-        self.action("workspace_focus", "Terminal 2", direction="up")
+        self.action("workspace_focus", "zsh 2", direction="up")
         wait_for(lambda: screen(self.sid, strip, trim=True),
                  lambda c: "fake job" in c and "Build finished" not in c,
                  "seeing the tool did not clear its alert")

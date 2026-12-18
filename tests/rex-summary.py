@@ -35,7 +35,7 @@ def stamp(seconds_ago):
 
 
 def drawn(columns=200, **state):
-    state.setdefault("label", "Terminal")
+    state.setdefault("label", "zsh")
     parts, tones = summary.segments(state, time.time())
     return summary.render(parts, tones, columns, state.get("look") or summary.LOOK)
 
@@ -99,9 +99,9 @@ class Naming(unittest.TestCase):
     def test_an_idle_shell_shows_its_label_and_last_command(self):
         records = [{"id": "command", "state": "error", "title": "npm test", "msg": "exit 1",
                     "updated_at": stamp(3), "owner": {"pid": 10, "name": "zsh"}}]
-        line = strip(label="Terminal 2", process={"foreground": ZSH, "child": ZSH, "home": "/home/u"},
+        line = strip(label="zsh 2", process={"foreground": ZSH, "child": ZSH, "home": "/home/u"},
                      report={"records": records})
-        self.assertEqual(line, " Terminal 2 > ~/src/app > ✗ error > npm test: exit 1 >")
+        self.assertEqual(line, " zsh 2 > ~/src/app > ✗ error > npm test: exit 1 >")
 
     def test_a_programs_own_report_is_its_status(self):
         claude = {"pid": 20, "name": ".claude-wrapped", "argv0": "claude", "cwd": "/w"}
@@ -118,7 +118,7 @@ class Naming(unittest.TestCase):
     def test_unseen_alerts_show_their_text(self):
         line = drawn(process={"foreground": ZSH},
                      report={"alerts": {"notification": {"title": "", "body": "Build finished"}}})
-        self.assertTrue(plain(line).startswith(f" Terminal  {summary.BELL} Build finished >"), plain(line))
+        self.assertTrue(plain(line).startswith(f" zsh  {summary.BELL} Build finished >"), plain(line))
         self.assertIn(block(summary.LOOK, "identity", "purple"), line)
         self.assertIn("bell", strip(process={"foreground": ZSH}, report={"alerts": {"bell": True}}))
 
