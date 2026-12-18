@@ -114,6 +114,37 @@ app's remote hosts. An existing saved entry with the same host ID takes
 precedence and keeps its display name. Consomme shares IPv4 localhost with
 Windows. Keep the unauthenticated listener on `127.0.0.1`.
 
+### Remote access over Tailscale
+
+Phones and other machines reach Rex through its built-in Tailscale node, not the
+system's tailscaled. Each server joins the tailnet as its own device,
+`rex-<machine>`, at `https://rex-<machine>.<tailnet>.ts.net`. The machine name is
+the NixOS `networking.hostName`, or `/etc/hostname` for the standalone profile.
+A host can set `services.rex.tailscale.hostname` itself. Two machines with the
+same name, such as thixos imported on two PCs, ask for the same device name, and
+Tailscale numbers the second (`rex-thixos-1`).
+
+Only the Tailscale account that enrolled a node may connect, so sign every server
+and every device in with the same account. The tailnet needs MagicDNS and HTTPS
+certificates turned on (admin console, DNS page).
+
+- **A new server** signs in once: open the link that `rex server status` shows
+  under `tailscale`. Rex keeps the identity in its state directory, under the
+  node's name, so renaming it means signing in again. A switch doesn't restart
+  Rex, so on a server that was already running, turn the node on until the next
+  restart picks up the flag:
+
+  ```shell
+  rex server tailscale on --hostname rex-$(hostname)
+  ```
+
+- **A phone or iPad**: install Tailscale and sign in with the same account,
+  then install Rex. Run `rex server tailscale pair` on the server and scan the
+  QR code in the app. Repeat the pairing for each server.
+- **Another computer**: install Tailscale with the same account, then add
+  each server, for example `rex hosts add thixos https://rex-thixos.<tailnet>.ts.net`,
+  or add the same address to the Rex app's remote hosts.
+
 ### Updating and restarting
 
 **Update system** updates the Rex flake pin with the other inputs; **Rebuild

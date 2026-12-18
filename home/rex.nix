@@ -2,9 +2,16 @@
 # workspace config, the Windows loader, config reloads on every switch, and
 # the handover from the experimental `nix profile` install. README: "Rex on
 # Windows with WSL tools".
-{ config, pkgs, lib, inputs, ... }: let
+{ config, pkgs, lib, inputs, ... } @ args: let
   rex = config.services.rex.package;
   wslRexEndpoint = "http://127.0.0.1:7297";
+  # Each machine's server joins the tailnet as its own device, named after the
+  # machine. NixOS hosts give their hostName; a standalone profile reads it from
+  # /etc/hostname (the --impure it needs for USER and HOME also allows this).
+  machineName =
+    if args ? osConfig
+    then args.osConfig.networking.hostName
+    else lib.toLower (lib.head (lib.splitString "." (lib.trim (builtins.readFile /etc/hostname))));
   reloadRex = pkgs.writeShellApplication {
     name = "reload-rex";
     runtimeInputs = [ rex pkgs.jq ];
@@ -17,6 +24,14 @@ in {
     enable = true;
     extraListen = [ wslRexEndpoint ];
     allowAnonymous = true;
+    # Rex's built-in Tailscale node, https://rex-<machine>.<tailnet>.ts.net,
+    # for phones and other machines. Only the Tailscale account that enrolled
+    # it may connect, so sign every server and device in with the same account.
+    # The node's identity is saved under its name: renaming re-enrolls it.
+    tailscale = {
+      enable = true;
+      hostname = lib.mkDefault "rex-${machineName}";
+    };
     environment.PATH = "${config.home.profileDirectory}/bin:/run/wrappers/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin";
   };
   # The official module keeps a running service alive during switches. Also

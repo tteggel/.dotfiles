@@ -40,8 +40,10 @@ activation and schedule a Rex restart afterward only when needed; see the README
 ## Workspace and shell
 
 Shell logins open normally. Rex runs as a personal user service, accessed from
-the Windows app. `config/rex/init.lua` owns workspace actions and keybindings;
-its binding table also generates Ctrl+Shift+/ help.
+the Windows app, and from phones and other machines through Rex's built-in
+Tailscale node, `rex-<machine>`; see the README. `config/rex/init.lua` owns
+workspace actions and keybindings; its binding table also generates
+Ctrl+Shift+/ help.
 
 - `session-picker` is the Rex project picker behind Ctrl+Shift+O. It offers
   recent projects, local directory search, GitHub/URL cloning, and Rex session
