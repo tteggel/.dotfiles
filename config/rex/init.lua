@@ -303,15 +303,22 @@ local function sync_summaries(w)
             -- something closes it. Closing it hangs up the loop, and the
             -- summary closes the tool it hid (above, if that fails); a crash
             -- must not look like that and take the user's hidden program.
-            -- rex-summary (home/rex.nix) packages config/rex/summary.py. The
-            -- tests set REX_WORKSPACE_SUMMARY to run their checkout's copy.
+            -- rex-summary (home/rex.nix) runs config/rex/summary.py in that
+            -- loop, and is the strip's own program so that the rex_summary
+            -- resume rule (below) brings the strip back after a restart. The
+            -- tests set REX_WORKSPACE_SUMMARY to their checkout's copy, which
+            -- loops here instead, whatever rex-summary is installed.
+            local command = { "rex-summary" }
+            local test_summary = os.getenv("REX_WORKSPACE_SUMMARY")
+            if test_summary then
+              command = { "/bin/sh", "-c", 'while :; do "$@"; sleep 1; done', "summary", test_summary }
+            end
+            for _, arg in ipairs({ ctx.session_id, live, tool.label }) do command[#command + 1] = arg end
             summary = checked(rex.session.new_block{
               session_id = ctx.session_id, label = tool.label,
               flavor = terminal .. ".shell",
-              options = { cwd = cwd_for({ block_id = live }, nil, ws.project), shell = "none", command = {
-                "/bin/sh", "-c", 'while :; do "$@"; sleep 1; done', "summary",
-                os.getenv("REX_WORKSPACE_SUMMARY") or "rex-summary",
-                ctx.session_id, live, tool.label }, env = override_env() },
+              options = { cwd = cwd_for({ block_id = live }, nil, ws.project), shell = "none",
+                command = command, env = override_env() },
             }).block_id
             -- update_workspace saves the pair even if hiding the live side fails.
             tool.summary_id, w.dirty = summary, true
@@ -1524,6 +1531,39 @@ read -r
 ]], "rex-system-" .. kind, dotfiles .. "/scripts/" .. kind .. "-system.sh" }))
     end,
   }
+end
+
+-- What comes back after a server restart. Rex restores each session's
+-- windows and blocks, hidden tools included, with their IDs, and the native
+-- file browser keeps its folder. Every terminal restarts as a shell in its
+-- directory, though, unless a trusted resume rule names its program: by a
+-- command the program reported (Claude Code, through Rex's SessionStart hook
+-- in config/claude/settings.json, and Rex's built-in rule) or by the program
+-- Rex detects in the foreground (these). A detected program comes back as a
+-- job of that shell, so quitting it leaves the shell. `rex config check`
+-- lists the rules in force. Only the WSL server runs these programs; the
+-- Windows loader (windows.lua) shares this file, and a Windows server too old
+-- for a rule would stop loading the rest of it.
+if action == rex.action then
+  rex.set("resume.trust.lazygit", { command = { "lazygit" }, detect = true })
+  -- A strip's summary (sync_summaries): its session, its tool and the label.
+  rex.set("resume.trust.rex_summary", {
+    command = { "rex-summary", rex.match.uuid{ prefix = "session:" },
+      rex.match.uuid{ prefix = "block:" }, rex.match.any },
+    detect = true,
+  })
+  -- Nothing reports Codex's session yet, so Codex resumes the newest session
+  -- in its directory; two Codex panes in one directory resume the same one.
+  -- Its wrapper (home/codex.nix) adds the dropped -c flags again.
+  local codex_config = { "drop", values = 1 }
+  rex.set("resume.trust.codex_new", {
+    command = { "codex" }, flags = { ["-c"] = codex_config },
+    detect = true, run = { "codex", "resume", "--last" },
+  })
+  rex.set("resume.trust.codex_last", {
+    command = { "codex", "resume" }, flags = { ["-c"] = codex_config, ["--last"] = "drop" },
+    detect = true, run = { "codex", "resume", "--last" },
+  })
 end
 
 -- Appearance settings are client-owned. Apply once from the command palette;

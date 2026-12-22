@@ -2,8 +2,9 @@
 # Restart Rex only when a switch left it running something other than the
 # installed server: an older version, or a server outside rex.service (the
 # one-time handover from the experimental manually started server).
-# Restarting ends every Rex terminal, including the one running this, so the
-# restart itself (--now) runs in a detached systemd job.
+# Restarting ends every program in Rex's terminals, including the one running
+# this, so the restart itself (--now) runs in a detached systemd job. Sessions
+# come back, with the programs config/rex/init.lua's resume rules name.
 set -euo pipefail
 
 if [ "${1:-}" != "--now" ]; then
@@ -19,7 +20,7 @@ if [ "${1:-}" != "--now" ]; then
   else
     exit 0
   fi
-  echo "==> $reason. Rex restarts in 3 seconds; running terminal programs will end."
+  echo "==> $reason. Rex restarts in 3 seconds; Claude, Codex and lazygit come back; other terminal programs end."
   systemd-run --user --collect --unit="rex-restart-$BASHPID" \
     --on-active=3s --timer-property=RemainAfterElapse=no \
     -- "$(command -v bash)" "$0" --now

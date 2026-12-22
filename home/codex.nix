@@ -57,9 +57,15 @@ in {
     # (home/agent-direnv.nix). SHELL names it too, for what those commands
     # start: agents get bash, not the login shell (home/shell.nix).
     runtimeInputs = [ agentDirenv.bash codex ] ++ extraInputs;
+    # Codex runs as this script's child, not in its place: Codex makes itself
+    # undumpable, so Rex cannot read its program file, environment or
+    # directory, and would not trust it to come back after a server restart.
+    # This script, in front of it in the same process group, is the `codex`
+    # that config/rex/init.lua's codex resume rules detect. Ctrl+C and a
+    # hang-up still reach Codex, and its exit status is the script's.
     text = ''
       export SHELL=${agentDirenv.bash}/bin/bash
-      exec codex ${lib.escapeShellArgs (lib.concatMap (kv: [ "-c" kv ]) (mcp.codexConfig ++ overrides))} "$@"
+      codex ${lib.escapeShellArgs (lib.concatMap (kv: [ "-c" kv ]) (mcp.codexConfig ++ overrides))} "$@"
     '';
   };
 }

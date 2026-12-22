@@ -164,9 +164,10 @@ the running server is not the installed one: a different version (compare
 `rex.service`. The latter is the one-time handover from the old manually started
 server, which switches leave alone while removing the experimental
 `nix profile add` installation. The restart runs as a detached systemd job three
-seconds later, because it ends every Rex terminal, including the one that asked
-for it. Layouts and supported programs may be restored, but arbitrary processes
-do not survive. See
+seconds later, because it ends every program in Rex's terminals, including the
+one that asked for it. The sessions come back, and so do Claude, Codex, lazygit
+and the summary strips (see [After a server restart](#after-a-server-restart));
+anything else is a shell in its directory. See
 [Rex's upgrade guide](https://www.superlogical.com/rex/docs/linux/upgrading).
 
 ### Configuration
@@ -304,12 +305,36 @@ and paste retain Rex's native Windows behavior outside lock.
   can overwrite accordion heights during fast navigation.
 
 New coding tabs start agents fresh; returning to an existing project keeps its
-programs running. Rex's own restore behavior applies after a server restart.
-Each Rex session keeps its workspace state in
+programs running. Each Rex session keeps its workspace state in
 `$XDG_STATE_HOME/rex/workspace/<session>.json`, written only when an action
 changes it. A save forgets the session's closed windows, and a session's first
-save deletes the files of sessions that have ended. Rex restores sessions with
-the same IDs after a server restart, so their state carries over.
+save deletes the files of sessions that have ended.
+
+### After a server restart
+
+Rex restores every session with the same IDs: its tabs, panes and hidden tools,
+so the workspace state above carries over. Files is Rex's own browser and
+reopens its folder. Each terminal starts again as a shell in its directory, with
+its program only if a resume rule trusts it. The rules are in
+`config/rex/init.lua`, and `rex config check` lists those in force.
+
+- **Claude Code** comes back as `claude --resume <id>`, with the flags it was
+  started with. Rex's SessionStart hook, which both profiles get from
+  `config/claude/settings.json`, reports each session to its terminal. A
+  session started before the hook was installed, or in a folder Claude doesn't
+  trust yet, isn't reported.
+- **Codex** reports nothing, so Rex detects it and runs `codex resume --last`,
+  the newest session in its directory. Two Codex panes in one directory both
+  resume that one, and a Codex pane that was never used resumes the one before.
+  The `codex` wrapper (`home/codex.nix`) stays in front of Codex so that Rex
+  can read what it runs.
+- **lazygit** and the **summary strips** are detected and started again. Each
+  strip runs `rex-summary` as its own program for this.
+- Cursor, editors and anything else started in a shell come back as that shell.
+
+A resumed program runs as a job of that shell, so quitting it leaves a shell in
+the pane instead of closing it. Rex keeps the commands it will resume in its
+state directory, in plain text.
 
 ### Tests
 
@@ -317,7 +342,9 @@ the same IDs after a server restart, so their state carries over.
 project-picker and summary-strip suites (`tests/rex-maintenance.py`,
 `tests/rex-picker.py`, `tests/rex-summary.py`) in the build sandbox, with
 isolated host commands and local Git repositories. The summary suite covers
-naming, Git parsing, reports, layout, directory measures and the zsh hook.
+naming, Git parsing, reports, layout, directory measures and the zsh hook. The
+check also loads `config/rex/init.lua` with the installed Rex and fails if a
+resume rule is missing or left out.
 `python3 tests/rex-workspace.py` checks layouts, summaries, navigation, help, and
 closing against the running WSL Rex server. It uses disposable sessions and
 preserves the existing workspace. The Git-refresh checks expect the Windows Rex

@@ -43,7 +43,8 @@ Shell logins open normally. Rex runs as a personal user service, accessed from
 the Windows app, and from phones and other machines through Rex's built-in
 Tailscale node, `rex-<machine>`; see the README. `config/rex/init.lua` owns
 workspace actions and keybindings; its binding table also generates
-Ctrl+Shift+/ help.
+Ctrl+Shift+/ help. Its resume rules say which terminal programs come back after
+a server restart (README: "After a server restart").
 
 - `session-picker` is the Rex project picker behind Ctrl+Shift+O. It offers
   recent projects, local directory search, GitHub/URL cloning, and Rex session
@@ -87,7 +88,8 @@ use `nix shell nixpkgs#nodejs_22`.
 ## Verification
 
 - `nix build .#checks.x86_64-linux.rex-scripts` runs isolated maintenance,
-  project-picker and summary-strip tests.
+  project-picker and summary-strip tests, and loads `config/rex/init.lua`
+  to check its resume rules.
 - `python3 tests/rex-workspace.py` exercises the running Rex server using
   disposable sessions, preserving existing workspaces. Its Git-refresh checks
   need the Windows Rex app connected.

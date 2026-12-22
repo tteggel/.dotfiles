@@ -88,7 +88,10 @@
       codex = inputs.llm-agents.packages.x86_64-linux.codex;
       managedFiles = self.nixosConfigurations.thixos.config.environment.etc;
     };
-    checks.x86_64-linux.rex-scripts = import ./tests/rex-scripts.nix { inherit pkgs; };
+    checks.x86_64-linux.rex-scripts = import ./tests/rex-scripts.nix {
+      inherit pkgs;
+      rex = self.nixosConfigurations.thixos.config.home-manager.users.thom.services.rex.package;
+    };
 
     nixosConfigurations = {
       thixos = host ./nixos/configuration.nix;

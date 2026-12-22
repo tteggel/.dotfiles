@@ -15,6 +15,12 @@
   # Both profiles get the same skills, from home/skills.nix. The claude.ai
   # skill sync is off (syncClaudeAiSkills in config/claude/settings.json): it
   # gave only the account that has it a different set from every other agent.
+  #
+  # Both profiles also get Rex's SessionStart hook (config/claude/settings.json,
+  # as `rex skill setup` writes it). It reports each session to its Rex
+  # terminal as `claude --resume <id>`, so the session comes back after a Rex
+  # server restart; see config/rex/init.lua. It adds a short note on the Rex
+  # environment to each session, and does nothing outside Rex.
   profiles = {
     personal = {
       dir = ".claude-personal";

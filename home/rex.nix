@@ -56,14 +56,22 @@ in {
       text = builtins.readFile ../scripts/session-picker.sh;
     })
     # Collapsed tool strips run this from config/rex/init.lua, with its own
-    # Python, Rex and Git. -P keeps the script's directory, /nix/store, off
-    # sys.path: imports would list the whole store, and a strip closed during
-    # that slower start would leave its hidden tool running. Each redraw
-    # flushes, so Python needs no -u.
+    # Python, Rex and Git. It is the strip's own program, under the name that
+    # init.lua's rex_summary resume rule trusts, so the strip comes back after
+    # a server restart. A summary that exits starts again a second later and
+    # keeps its strip; closing the strip hangs up both. -P keeps the script's
+    # directory, /nix/store, off sys.path: imports would list the whole store,
+    # and a strip closed during that slower start would leave its hidden tool
+    # running. Each redraw flushes, so Python needs no -u.
     (pkgs.writeShellApplication {
       name = "rex-summary";
       runtimeInputs = [ rex pkgs.git ];
-      text = ''exec ${lib.getExe pkgs.python3} -P ${../config/rex/summary.py} "$@"'';
+      text = ''
+        while :; do
+          ${lib.getExe pkgs.python3} -P ${../config/rex/summary.py} "$@" || true
+          sleep 1
+        done
+      '';
     })
   ];
 
