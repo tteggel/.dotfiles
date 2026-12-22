@@ -206,8 +206,7 @@ in {
   programs.yazi = {
     extraPackages = [ mdv-mermaid ];
     plugins.mdv-previewer = inputs.mdv-previewer;
-    # Parent and current columns kept equal and narrow so the preview gets two
-    # thirds of the width: in the code layout yazi only has the right column.
+    # Keep the parent and current columns narrow so the preview gets most of the width.
     settings.mgr.ratio = [ 1 1 4 ];
     settings.plugin = {
       prepend_previewers = [

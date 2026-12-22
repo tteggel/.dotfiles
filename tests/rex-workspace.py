@@ -954,6 +954,7 @@ class Projects(unittest.TestCase):
             "XDG_DATA_HOME": str(self.root / "data"), "XDG_CACHE_HOME": str(self.root / "cache"),
             "REX_WORKSPACE_STATE": str(self.root / "workspace"),
             "REX_WORKSPACE_SUMMARY": str(CONFIG.with_name("summary.py")),
+            "REX_WORKSPACE_CONFIG": str(CONFIG),
             "REX_SESSION_PICKER": str(self.picker),
         }
         self.config = self.root / "init.lua"
@@ -964,8 +965,10 @@ local create = rex.session.new_window
 rex.session.new_window = function(args)
   local function probe(node)
     if node.block then
-      node.block.options.shell = "none"
-      node.block.options.command = { "python3", "-u", "-c", %s }
+      if node.block.flavor == "com.superlogical.terminal.shell" then
+        node.block.options.shell = "none"
+        node.block.options.command = { "python3", "-u", "-c", %s }
+      end
     else probe(node.split.before); probe(node.split.after) end
   end
   probe(args.layout)
@@ -979,8 +982,8 @@ assert(loadfile(%s))()
         self.addCleanup(lambda: api("session.destroy", session_id=self.sid))
         self.bid = api("session.view", session_id=self.sid)["windows"][0]["focused_block_id"]
 
-    def action(self, name, **args):
-        return rex("do", "-s", self.sid, "-b", self.bid, str(self.config), "--action", name,
+    def action(self, name, block_id=None, **args):
+        return rex("do", "-s", self.sid, "-b", block_id or self.bid, str(self.config), "--action", name,
                    "--args", json.dumps(args), "--json", env=self.env)
 
     def test_coding_tab_uses_origin_owner_and_repo_and_records_recent(self):
@@ -990,6 +993,55 @@ assert(loadfile(%s))()
         self.assertEqual(window["label"], "example-team/example-repo")
         self.assertEqual((self.root / "state/session-picker/recent").read_text().splitlines(),
                          [str(self.repo)])
+
+    def test_native_file_browser_starts_in_project_and_keeps_its_directory(self):
+        subdir = self.repo / "folder with spaces"
+        subdir.mkdir()
+        (subdir / "one.txt").write_text("1")
+        (subdir / "two.txt").write_text("2")
+        result = self.action("code_layout", cwd=str(self.repo))
+        git, files = result["block_ids"][2:4]
+
+        def window():
+            return next(w for w in api("session.view", session_id=self.sid)["windows"]
+                        if w["window_id"] == result["window_id"])
+
+        def file_block():
+            return next(b["block_id"] for layer in window()["layers"] for b in layer["blocks"]
+                        if b["label"] == "Files")
+
+        blocks = api("session.list_blocks", session_id=self.sid)["blocks"]
+        native = next(b for b in blocks if b["block_id"] == files)
+        self.assertEqual(native["flavor"], "com.superlogical.fs.browser")
+        self.assertEqual(native["placement"], "detached")
+        strip = file_block()
+        wait_for(lambda: screen(self.sid, strip, trim=True),
+                 lambda c: "Files" in c and "1 dir, 0 files," in c,
+                 "collapsed native browser did not count the project directory")
+        self.action("code_tool_yazi", git)
+        self.assertEqual(file_block(), files)
+        api("com.superlogical.fs.resize", session_id=self.sid, block_id=files,
+            args={"columns": 80, "rows": 24})
+        def browser_screen(bid=files):
+            return api("com.superlogical.fs.format", session_id=self.sid, block_id=bid,
+                       args={"trim": True})["content"]
+        wait_for(browser_screen, lambda c: "folder with spaces/" in c,
+                 "native browser did not open in the project directory")
+        subprocess.run(["rex", "send-key", "-s", self.sid, "-b", files, "enter"], check=True)
+        wait_for(browser_screen, lambda c: "one.txt" in c, "could not navigate into the folder")
+        self.action("code_tool_git", files)
+        self.assertEqual(file_block(), strip)
+        wait_for(lambda: screen(self.sid, strip, trim=True),
+                 lambda c: "0 dirs, 2 files," in c,
+                 "collapsed browser did not follow the directory change")
+        self.action("code_tool_yazi", git)
+        self.assertEqual(file_block(), files)
+        self.assertIn("one.txt", browser_screen())
+        opened = self.action("run_yazi", files)["block_ids"][0]
+        api("com.superlogical.fs.resize", session_id=self.sid, block_id=opened,
+            args={"columns": 80, "rows": 24})
+        wait_for(lambda: browser_screen(opened), lambda c: "one.txt" in c,
+                 "Files palette action did not inherit the browser's current directory")
 
     def test_project_opens_with_the_server_service_path(self):
         # A login shell adds wrapper dependencies to PATH. The real picker

@@ -212,10 +212,12 @@ and Windows Rex shortcuts to the terminal, and Escape does not unlock it. Copy
 and paste retain Rex's native Windows behavior outside lock.
 
 - The **coding workspace** (Ctrl+Alt+Shift+T) opens in the
-  focused terminal's directory: Claude above Codex on the left, and Git, Yazi
+  focused pane's directory: Claude above Codex on the left, and Git, Files
   and a terminal on the right. Work directories use Cursor instead of Codex,
   using the model in `config/rex/init.lua` and the work login. Git starts
-  expanded; the other tools collapse to one-line summary strips. A strip names
+  expanded; the other tools collapse to one-line summary strips. Files uses
+  Rex's built-in file browser, which also opens in its own tab from the
+  **Files (Rex)** palette command. Ctrl+Alt+Shift+2 expands it. A strip names
   its tool's program by what reports it rather than by knowing each program:
   in zsh, `config/rex/command-status.zsh` reports each command's leading words
   (up to the first flag, leaving out assignments, URLs and addresses) as OSC
@@ -243,7 +245,7 @@ and paste retain Rex's native Windows behavior outside lock.
   seconds, and strips showing one repository share each Git read
   (`$XDG_RUNTIME_DIR/rex-summary/`). Each strip keeps one `rex do` connection
   for events and queries, so focus keys and background tabs start no
-  processes. The original terminals keep running off-layout. Rex sizes
+  processes. The original panes keep running off-layout. Rex sizes
   panes as shares of the window, so a row's share depends on the screen:
   the first strip in a window works out the window's height in pixels from
   the tallest pane's rows and cell height, and when the strips have been too
@@ -281,12 +283,12 @@ and paste retain Rex's native Windows behavior outside lock.
   splits as rows and columns; only each member's accordion ID is saved, so
   two accordions can share a column. The
   palette's **Describe workspace layout** writes the result in the tests'
-  notation, such as `(row (col Claude Codex) (acc Git* Yazi zsh))`, where
+  notation, such as `(row (col Claude Codex) (acc Git* Files zsh))`, where
   `*` marks an open member. Opposite resize
   and swap steps retrace exact previous layouts, even across reloads and
   reconnects; any other layout change starts a new sequence. Closing a summary
-  also closes its hidden terminal; closing a Rex tab closes its hidden tools. A
-  summary that crashes starts again rather than taking its terminal with it.
+  also closes its hidden pane; closing a Rex tab closes its hidden tools. A
+  summary that crashes starts again while its tool keeps running.
 - The **project picker** (Ctrl+Shift+O) lists recent
   projects first, with history kept across server restarts. It returns to an
   existing coding tab or opens the project in a new one, titled `org/repo` from

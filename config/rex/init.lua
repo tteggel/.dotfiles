@@ -2,6 +2,7 @@
 -- Inspect the connected build with `rex -C THOMBC actions --json`.
 local action = ... or rex.action
 local terminal = "com.superlogical.terminal"
+local filesystem = "com.superlogical.fs"
 -- A collapsed tool is a headerless strip one text row tall. A row's share of
 -- the window depends on the screen, so each window records the height its
 -- strips were fitted to (workspace_fit); until the first fit, this one.
@@ -9,7 +10,7 @@ local default_strip_height = 0.015
 -- Each keyboard resize moves a divider this far, within these ratio limits.
 local resize_step = 0.05
 local min_ratio, max_ratio = 0.04, 0.96
-local tool_labels = { "Git", "Yazi", "zsh" }
+local tool_labels = { "Git", "Files", "zsh" }
 
 -- Whether a member of workspace w this tall is a strip.
 local function is_collapsed(w, height)
@@ -21,7 +22,7 @@ local function checked(result, err)
   return result
 end
 
-local function cwd_for(ctx, args)
+local function cwd_for(ctx, args, fallback)
   local cwd = args and args.cwd
   local home = os.getenv("HOME")
   if not cwd and ctx.block_id then
@@ -29,8 +30,16 @@ local function cwd_for(ctx, args)
     cwd = process and ((process.foreground and process.foreground.cwd)
       or (process.child and process.child.cwd))
     home = process and process.home or home
+    if not process then
+      local location = rex.block.call(filesystem, "pwd", { block_id = ctx.block_id })
+      cwd = location and location.pwd
+      if cwd and cwd:sub(1, 7) == "file://" then
+        cwd = cwd:match("^file://[^/]*(/.*)$")
+        cwd = cwd and cwd:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
+      end
+    end
   end
-  if not cwd or cwd == "" or cwd == "~" then cwd = home end
+  if not cwd or cwd == "" or cwd == "~" then cwd = fallback or home end
   if not cwd then error("Open a WSL terminal before choosing a project", 0) end
   if cwd:sub(1, 2) == "~/" then cwd = home .. "/" .. cwd:sub(3) end
   return cwd
@@ -44,11 +53,16 @@ local function pane(label, cwd, command)
   } }
 end
 
-local function new_window(ctx, args, label, command)
+local function file_pane(cwd)
+  return { block = { flavor = filesystem .. ".browser", label = "Files",
+    options = { working_dir = cwd } } }
+end
+
+local function new_window(ctx, label, layout)
   local result = checked(rex.session.new_window{
     session_id = ctx.session_id,
     window_label = label,
-    layout = pane(label, cwd_for(ctx, args), command),
+    layout = layout,
   })
   if ctx.client_id then rex.client.queue("client.tab.goto", { index = -1 }) end
   return result
@@ -294,7 +308,7 @@ local function sync_summaries(w)
             summary = checked(rex.session.new_block{
               session_id = ctx.session_id, label = tool.label,
               flavor = terminal .. ".shell",
-              options = { cwd = cwd_for({ block_id = live }), shell = "none", command = {
+              options = { cwd = cwd_for({ block_id = live }, nil, ws.project), shell = "none", command = {
                 "/bin/sh", "-c", 'while :; do "$@"; sleep 1; done', "summary",
                 os.getenv("REX_WORKSPACE_SUMMARY") or "rex-summary",
                 ctx.session_id, live, tool.label }, env = override_env() },
@@ -461,7 +475,7 @@ local function apply_heights(w, a, heights)
 end
 
 -- The model in the tests' notation, such as
---   (row (col Claude Codex) (acc Git* Yazi zsh))
+--   (row (col Claude Codex) (acc Git* Files zsh))
 -- where * marks an open member, not collapsed to a strip. A column that is
 -- all one accordion is written as just the accordion, and the wrapper
 -- around the layout as its one child.
@@ -573,7 +587,9 @@ end
 -- The visible tool labeled `name`, if any.
 local function tool_named(w, name)
   for live, tool in pairs(w.ws.members) do
-    if tool.label == name and visible_id(w.window, w.ws, live) then return live end
+    -- Workspaces opened before the native browser keep their running Yazi pane.
+    if (tool.label == name or name == "Files" and tool.label == "Yazi")
+      and visible_id(w.window, w.ws, live) then return live end
   end
 end
 
@@ -938,7 +954,7 @@ action{
       local label = new_terminal_label(w.ws)
       local id = checked(rex.session.new_block{
         session_id = ctx.session_id, label = label, flavor = terminal .. ".shell",
-        options = { cwd = cwd_for({ block_id = w.id }) },
+        options = { cwd = cwd_for({ block_id = w.id }, nil, w.ws.project) },
       }).block_id
       w.ws.members[id], w.dirty = { label = label, acc = a.acc }, true
       -- When the focused member is the largest, as when it is expanded, this
@@ -1317,7 +1333,7 @@ end
 
 action{
   name = "code_layout",
-  title = "Coding workspace: Claude, Codex / Cursor, Git, Yazi, zsh",
+  title = "Coding workspace: Claude, Codex / Cursor, Git, Files, zsh",
   category = "Development",
   args = { cwd = "string?", client_id = "string?" },
   run = function(ctx, args)
@@ -1342,20 +1358,20 @@ action{
         rex.layout.vertical(1 - 2 * strip,
           pane("Git", cwd, { "lazygit" }),
           rex.layout.vertical(0.5,
-            pane("Yazi", cwd, { "yazi" }),
+            file_pane(cwd),
             pane("zsh", cwd)))),
     })
     local w = open_workspace({ session_id = ctx.session_id, block_id = result.block_ids[1] })
     update_workspace(w, function()
-      -- Git, Yazi and zsh, the layout's last three blocks, form an accordion.
+      -- Git, Files and zsh, the layout's last three blocks, form an accordion.
       local acc = new_accordion(w)
       w.ws.strip, w.strip = strip, strip
+      w.ws.project, w.dirty = cwd, true
       for i, label in ipairs(tool_labels) do
         w.ws.members[result.block_ids[i + 2]] = { label = label, acc = acc }
       end
       sync_summaries(w)
       expand(w, tool_named(w, "Git"))
-      w.ws.project, w.dirty = cwd, true
     end)
     remember_project(cwd)
     if ctx.client_id and args.client_id ~= "" then
@@ -1420,7 +1436,7 @@ action{
   title = "New terminal tab in current directory",
   category = "Development",
   args = { cwd = "string?" },
-  run = function(ctx, args) return new_window(ctx, args, "Terminal") end,
+  run = function(ctx, args) return new_window(ctx, "Terminal", pane("Terminal", cwd_for(ctx, args))) end,
 }
 
 action{
@@ -1450,7 +1466,8 @@ action{
 }
 for _, tool in ipairs(tool_labels) do
   action{
-    name = "code_tool_" .. tool:lower(),
+    -- Preserve the existing action ID so old keymaps and callers still work.
+    name = tool == "Files" and "code_tool_yazi" or "code_tool_" .. tool:lower(),
     title = "Tools: Expand " .. tool,
     category = "Development",
     run = function(ctx) return expand_tool(ctx, tool) end,
@@ -1465,7 +1482,6 @@ local commands = {
   { "run_agy", "Antigravity", { "agy" } },
   { "run_grok", "Grok", { "grok" } },
   { "run_git", "Git (lazygit)", { "lazygit" } },
-  { "run_yazi", "Files (Yazi)", { "yazi" } },
   { "run_helix", "Editor (Helix)", { "hx" } },
   { "run_gcloud_switch", "GCP: Switch project", { "gcloud-switch" } },
   { "run_gcloud_reauth", "GCP: Re-authenticate", { "gcloud-reauth" } },
@@ -1476,9 +1492,15 @@ for _, entry in ipairs(commands) do
     name = name,
     title = title,
     category = "Development",
-    run = function(ctx) return new_window(ctx, nil, title, command) end,
+    run = function(ctx) return new_window(ctx, title, pane(title, cwd_for(ctx), command)) end,
   }
 end
+action{
+  name = "run_yazi", -- Stable action ID for the Files command.
+  title = "Files (Rex)",
+  category = "Development",
+  run = function(ctx) return new_window(ctx, "Files", file_pane(cwd_for(ctx))) end,
+}
 
 -- These run on the session's server, including when invoked by the Windows
 -- forwarding loader. A normal terminal tab provides progress and sudo input.
@@ -1493,13 +1515,13 @@ for _, entry in ipairs({
     category = "System",
     run = function(ctx)
       local dotfiles = os.getenv("HOME") .. "/src/github.com/tteggel/.dotfiles"
-      return new_window(ctx, { cwd = dotfiles }, title,
+      return new_window(ctx, title, pane(title, dotfiles,
         { "bash", "-c", [[
 bash "$1"
 status=$?
 printf '\nCommand finished (exit %s). Press Enter to close this tab.\n' "$status"
 read -r
-]], "rex-system-" .. kind, dotfiles .. "/scripts/" .. kind .. "-system.sh" })
+]], "rex-system-" .. kind, dotfiles .. "/scripts/" .. kind .. "-system.sh" }))
     end,
   }
 end
@@ -1612,7 +1634,7 @@ local bindings = {
   { "ctrl+shift+]", "client.tab.next" },
   { "ctrl+shift+o", "code_project", help = "Project picker" },
   "Coding tools",
-  { "ctrl+alt+shift+1", "code_tool_git", help = "Expand Git / Yazi / zsh" },
+  { "ctrl+alt+shift+1", "code_tool_git", help = "Expand Git / Files / zsh" },
   { "ctrl+alt+shift+2", "code_tool_yazi" },
   { "ctrl+alt+shift+3", "code_tool_zsh" },
   { "ctrl+shift+enter", "code_tool_expand", help = "Expand focused tool" },

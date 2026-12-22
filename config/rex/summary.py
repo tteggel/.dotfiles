@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render a live, single-line summary for a detached Rex tool terminal.
+"""Render a live, single-line summary for a detached Rex tool pane.
 
 One long-lived `rex do` script (WATCH) holds this strip's connection to Rex.
 It hears the session's events, lets each burst settle, asks Rex what changed
@@ -26,6 +26,7 @@ starts nothing, and in a background tab it waits for a tab switch rather
 than reading every view change.
 """
 import datetime, fcntl, hashlib, json, math, os, re, select, shutil, signal, stat, subprocess, sys, threading, time, tomllib, unicodedata
+from urllib.parse import unquote, urlsplit
 
 REFRESH = 5       # seconds between Git and directory reads while on screen
 GIT_FRESH = 1     # a Git read this recent also serves a strip that just appeared
@@ -40,6 +41,7 @@ GIT_STATUS = ["status", "--porcelain=v2", "--branch", "--show-stash"]
 # queries, so nothing here starts a process. Writes one JSON line per change.
 WATCH = r'''
 local own, live, terminal = rex.args.own, rex.args.live, "com.superlogical.terminal"
+local filesystem, browser = "com.superlogical.fs", false
 local view_stale, clients_stale, process_stale, report_stale = true, true, true, true
 local visible, focused, attached, tool_seen, apps, sent = false, false, false, false, {}, {}
 local background, quiet, deadline, loaded = false, nil, nil, false
@@ -85,7 +87,11 @@ local function strip_layout(window)
         if not tallest or leaf.rect[4] > tallest.rect[4] then tallest = leaf end
       end
       if first ~= own then return nil end
-      return { strip = height, tallest = tallest.block_id, height = tallest.rect[4] }
+      local creator = terminal
+      for _, block in ipairs(layer.blocks or {}) do
+        if block.block_id == tallest.block_id then creator = block.creator_name or terminal end
+      end
+      return { strip = height, tallest = tallest.block_id, height = tallest.rect[4], creator = creator }
     end
   end
 end
@@ -162,11 +168,16 @@ local function flush()
   if tool_seen and attached and next(alerts) then alerts, report_stale = {}, true end
   local message = { visible = visible, focused = focused, attached = attached }
   local changed = visible ~= sent.visible or focused ~= sent.focused or attached ~= sent.attached
-  if visible and process_stale then
-    local process = rex.block.call(terminal, "process", { block_id = live })
-    if process then process_stale, message.process, changed = false, process, true end
+  if visible and (process_stale or browser and not sent.visible) then
+    if browser then
+      local location = rex.block.call(filesystem, "pwd", { block_id = live })
+      if location then process_stale, message.browser_pwd, changed = false, location.pwd or "", true end
+    else
+      local process = rex.block.call(terminal, "process", { block_id = live })
+      if process then process_stale, message.process, changed = false, process, true end
+    end
   end
-  if visible and not loaded then load() end
+  if visible and not loaded and not browser then load() end
   -- Hidden, the strip forgets a refit it waited for: measure again on showing.
   if not visible then fit_sent, fit_stale = nil, true end
   if visible and fit_stale then
@@ -175,7 +186,7 @@ local function flush()
     if layout and size == nil then
       -- Sized before this strip started. A size no client asked for is Rex's
       -- default, not the screen's.
-      local reply = rex.block.call(terminal, "size", { block_id = layout.tallest })
+      local reply = rex.block.call(layout.creator, "size", { block_id = layout.tallest })
       size = reply and #(reply.desired or {}) > 0 and { rows = reply.rows, cell = reply.cell_height_px } or false
       sizes[layout.tallest] = size
     end
@@ -227,6 +238,12 @@ end
 local function tool_changed() process_stale = true end
 on_tool("process_changed", tool_changed)
 on_tool("child_exited", tool_changed)
+rex.on("fs.pwd_changed", function(_, ev)
+  if ev.block_id == live then
+    process_stale = true
+    if visible then soon() end
+  end
+end)
 on_tool("desktop_notification", function(p) raise("notification", { title = p.title, body = p.body }) end)
 on_tool("bell", function() raise("bell", true) end)
 on_tool("program_status_changed", function(p)
@@ -255,11 +272,13 @@ on_tool("ports_changed", function(p) ports, report_stale = p.ports, true end)
 
 -- A pane's rows change with the window's height, and its cell height with
 -- the screen's scale.
-rex.on("terminal.size_changed", function(_, ev)
+local function size_changed(_, ev)
   local p = ev.payload or {}
   sizes[ev.block_id] = { rows = p.rows, cell = p.cell_height_px }
   if visible then fit_stale = true; soon() end
-end)
+end
+rex.on("terminal.size_changed", size_changed)
+rex.on("fs.size_changed", size_changed)
 
 rex.on("block_closed", function(_, ev)
   if ev.block_id == live then close_own() end
@@ -291,7 +310,10 @@ end)
 -- Events are already being heard, so no change slips past these reads.
 local present = false
 for _, block in ipairs(assert(rex.session.list_blocks{}).blocks or {}) do
-  present = present or block.block_id == live
+  if block.block_id == live then
+    present = true
+    browser = block.flavor == filesystem .. ".browser"
+  end
 end
 if not present then close_own() end
 flush()
@@ -513,7 +535,7 @@ def git_status(cwd, max_age):
 # the strip, and a size that runs out of time shows as a lower bound.
 
 def entries(path):
-    """Directories and files in path, leaving out hidden ones, as Yazi does."""
+    """Directories and files in path, leaving out hidden ones."""
     dirs = files = 0
     with os.scandir(path) as listing:
         for entry in listing:
@@ -899,7 +921,7 @@ def segments(s, now):
     fg = process.get("foreground") or process.get("child") or {}
     alerts = report.get("alerts") if isinstance(report.get("alerts"), dict) else {}
     named, record, timed = understand(process, report)
-    name, cwd = named or s["label"], fg.get("cwd", "")
+    name, cwd = named or s["label"], s.get("browser_cwd") or fg.get("cwd", "")
     tones = {"identity": alert_tone(alerts, record)}
     out = [(100, "identity", [[(name, BOLD)]] + ([[(name.split()[0], BOLD)]] if " " in name else []))]
     out += [(95, "identity", segment) for segment in alert_segments(alerts)]
@@ -927,7 +949,8 @@ def segments(s, now):
         out.append((40, "activity", [[(duration(now - started), "")]]))
     if cwd:
         root = (s.get("git") or {}).get("root")
-        out.append((50, "directory", [[(path, "")] for path in short_path(cwd, process.get("home", ""), root, look)]))
+        home = os.path.expanduser("~") if s.get("browser_cwd") else process.get("home", "")
+        out.append((50, "directory", [[(path, "")] for path in short_path(cwd, home, root, look)]))
     directory = directory_segment(s.get("directory"))
     if directory:
         out.append((70, "directory", directory))
@@ -1055,6 +1078,7 @@ def main():
     visible = focused = attached = False
     fit_to, fit_at = None, None
     process, report, git, read_at = {}, {}, None, None
+    browser_cwd = None
     look = prompt_look()
     directory, browsing = Directory(wake_w), False
     # The fill is the terminal's background too, so the pane's padding above
@@ -1066,9 +1090,12 @@ def main():
         """The tool's foreground process, or its shell when nothing runs in front."""
         return process.get("foreground") or process.get("child") or {}
 
+    def current_directory():
+        return browser_cwd or foreground().get("cwd", "")
+
     def draw():
         state = {"label": label, "process": process, "report": report, "git": git, "look": look,
-                 "directory": directory.measure if browsing else None}
+                 "browser_cwd": browser_cwd, "directory": directory.measure if browsing else None}
         parts, tones = segments(state, time.time())
         columns = shutil.get_terminal_size((80, 1)).columns
         # No newline or wrapping: one summary line, regardless of pane height.
@@ -1124,9 +1151,17 @@ def main():
                 if "process" in message:
                     process, refresh = message["process"] or {}, True
                     browsing = (program(foreground()) or "") in FILE_MANAGERS
+                if "browser_pwd" in message:
+                    pwd = message["browser_pwd"]
+                    # The browser may not have started before it was collapsed.
+                    # Its strip starts in the workspace's initial directory.
+                    browser_cwd = unquote(urlsplit(pwd).path) if pwd.startswith("file://") else pwd
+                    browser_cwd = browser_cwd or os.getcwd()
+                    browsing, refresh = True, True
+                if "process" in message or "browser_pwd" in message:
                     # Follow the tool, so a new tab opened from here starts there too.
                     try:
-                        if cwd := foreground().get("cwd"):
+                        if cwd := current_directory():
                             os.chdir(cwd)
                     except OSError:
                         pass
@@ -1139,7 +1174,7 @@ def main():
         try:
             due = read_at is not None and time.monotonic() >= read_at + REFRESH
             if refresh or (attached and due):
-                cwd, read_at = foreground().get("cwd", ""), time.monotonic()  # A failed read waits too.
+                cwd, read_at = current_directory(), time.monotonic()  # A failed read waits too.
                 git, read_at = git_status(cwd, GIT_FRESH if refresh else REFRESH) if cwd else (None, None)
                 if cwd and browsing:
                     directory.refresh(cwd)
