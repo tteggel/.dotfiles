@@ -1,0 +1,9 @@
+the resume didn't work for claude/codex panes, can you debug please
+
+---
+
+maybe it was for sessions that were already in progress?
+
+---
+
+yes, commit it to master and push
