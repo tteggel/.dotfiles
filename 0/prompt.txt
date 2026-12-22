@@ -1,0 +1,9 @@
+does the rex windows client ship the new rex-native file manager?
+
+---
+
+can we change out the yazi for that please? i'd like it to behave roughly similarly for now
+
+---
+
+commit it
