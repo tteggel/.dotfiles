@@ -56,11 +56,14 @@ in {
   # leaving /effort free to change it. The `effortLevel` setting is not an
   # option either: /effort saves its pick there, so later sessions would start
   # at whatever level was picked last instead of xhigh.
-  # Placed before "$@" because the last --effort wins, so an explicit
-  # `claude --effort high` still overrides this default.
+  # An explicit `claude --effort high` replaces this default.
+  #
+  # Claude Code itself stays off PATH, so `claude` there is this wrapper. Rex
+  # resumes a session with the `claude` on the PATH Claude ran with; finding
+  # Claude Code's own would skip everything here and pin its version.
   wrapper = pkgs.writeShellApplication {
     name = "claude";
-    runtimeInputs = [ claude-code ] ++ extraInputs;
+    runtimeInputs = extraInputs;
     text = ''
       # The profile follows the directory Claude starts in, never the
       # environment it inherits, so a shell opened from a work session still
@@ -98,8 +101,21 @@ in {
       export CLAUDE_CODE_SHELL=$SHELL
       # Load each project's direnv environment before every Bash command.
       export CLAUDE_ENV_FILE=${agentDirenv.loader}
-      exec claude --mcp-config=${mcp.claudeMcpConfig} --effort xhigh "$@" \
-        --disallowedTools=${lib.escapeShellArg (lib.concatStringsSep "," agentPermissions.claudeDeny)}
+
+      # Rex resumes a session with the flags it had, so these can already be in
+      # the arguments. Leave out the earlier ones: they would pile up with each
+      # restart, and Claude won't start if an MCP config has been collected.
+      deny=--disallowedTools=${lib.escapeShellArg (lib.concatStringsSep "," agentPermissions.claudeDeny)}
+      effort=(--effort xhigh)
+      args=()
+      for arg; do
+        case "$arg" in
+          --mcp-config=/nix/store/*-mcp.json|"$deny") continue ;;
+          --effort|--effort=*) effort=() ;;
+        esac
+        args+=("$arg")
+      done
+      exec ${claude-code}/bin/claude --mcp-config=${mcp.claudeMcpConfig} "''${effort[@]}" "''${args[@]}" "$deny"
     '';
   };
 

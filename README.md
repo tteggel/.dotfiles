@@ -319,7 +319,8 @@ its program only if a resume rule trusts it. The rules are in
 `config/rex/init.lua`, and `rex config check` lists those in force.
 
 - **Claude Code** comes back as `claude --resume <id>`, with the flags it was
-  started with. Rex's SessionStart hook, which both profiles get from
+  started with. It runs through the `claude` wrapper (`home/claude.nix`) again,
+  so an update applies. Rex's SessionStart hook, which both profiles get from
   `config/claude/settings.json`, reports each session to its terminal. A
   session started before the hook was installed, or in a folder Claude doesn't
   trust yet, isn't reported.
