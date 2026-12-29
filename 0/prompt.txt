@@ -1,0 +1,43 @@
+clean up tmp files in this WSL instance.
+
+---
+
+keep the video project for now
+
+---
+
+ignoring the /mnt/c where is the space used?
+
+---
+
+yes, run the nix garbage collection, and set up a regular collection.
+
+---
+
+commit and push it once the rebuild succeeds
+
+---
+
+i don't think we need to keep all the 115 generations either. let's set a sensible expiry on those too.
+
+---
+
+why are the disk savings not showing on the windows disk yet? do we need to force a compact/reclaim or something similar? not familiar with how WSL handles this
+
+---
+
+check in on the store cleanup please
+
+---
+
+<task-notification>
+<task-id>bqm5k09wg</task-id>
+<tool-use-id>toolu_0192dSEb8Djoay3rjqG7VPXc</tool-use-id>
+<output-file>/tmp/claude-1000/-home-thom-src-github-com-tteggel--dotfiles/2529dc8b-b0e9-41da-a95a-eec241bddb8b/tasks/bqm5k09wg.output</output-file>
+<status>completed</status>
+<summary>Background command "Run Nix garbage collection, keeping all generations" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+i already built the system
