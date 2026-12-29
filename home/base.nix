@@ -81,6 +81,20 @@ in {
   programs.direnv = {
     enable = true;
     nix-direnv.enable = true;
+    # 3.2.0 touches the cache watched by other shells and archives the entire
+    # checkout. Use the packaged release once nixpkgs includes both fixes.
+    nix-direnv.package = if lib.versionAtLeast pkgs.nix-direnv.version "4.0.0"
+      then pkgs.nix-direnv
+      else pkgs.nix-direnv.overrideAttrs {
+        version = "4.0.0";
+        installPhase = "install -m400 -D direnvrc $out/share/nix-direnv/direnvrc";
+        src = pkgs.fetchFromGitHub {
+          owner = "nix-community";
+          repo = "nix-direnv";
+          tag = "4.0.0";
+          hash = "sha256-ERJUdGOXMI1LWmmEzhENoB98qaOlGB2BgHo/Mzd3/1s=";
+        };
+      };
   };
 
   programs.git = {

@@ -239,6 +239,24 @@ in {
   # shares the one agent; lingering keeps it up across logins.
   services.ssh-agent.enable = true;
 
+  # The local build cache lives in the user's Podman store. Nix sets
+  # SOURCE_DATE_EPOCH, so even a fresh image can look decades old.
+  systemd.user.services.podman-image-prune = {
+    Unit.Description = "Prune dangling rootless Podman images";
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${lib.getExe pkgs.podman} image prune --force";
+    };
+  };
+  systemd.user.timers.podman-image-prune = {
+    Unit.Description = "Prune dangling rootless Podman images weekly";
+    Timer = {
+      OnCalendar = "weekly";
+      Persistent = true;
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
   # AddKeysToAgent, or the agent sits empty until an `ssh-add` by hand: the
   # first ssh/git op that unlocks a key parks it in the agent for the rest of
   # the boot. enableDefaultConfig = false stops home-manager writing its

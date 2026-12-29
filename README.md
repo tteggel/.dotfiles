@@ -77,6 +77,16 @@ store paths weekly (`nix.gc` in `nixos/configuration.nix`), or at the next start
 if WSL was down. The current generation always stays; roll back only to one from
 the last 30 days. To run it now: `sudo systemctl start nix-gc`.
 
+Home Manager uses nix-direnv 4 or later. On a cache hit it leaves the file
+watched by other shells alone. When it refreshes the BIOS shell it archives
+the flake and lock file for the input roots. To refresh a cache created by
+3.2.0, run `direnv reload` in that checkout after the rebuild.
+
+The personal profile runs `podman image prune --force` weekly in the rootless
+store. This clears dangling images, including unused build cache. It keeps
+tagged images, containers and volumes. Check the schedule with
+`systemctl --user list-timers podman-image-prune.timer`.
+
 ## Agent permissions and Google Cloud PAM
 
 `nixos/agent-permissions.nix` installs root-owned, read-only system policies for
