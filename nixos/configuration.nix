@@ -6,6 +6,17 @@
 
   nix.settings.trusted-users = [ "root" "thom" ];
 
+  # Direnv copies a repository into the store each time its flake shell reloads
+  # with changed files, which piles up without this. The timer is persistent, so
+  # a run missed while WSL was down happens at the next start. System
+  # generations older than 30 days go too, since each keeps its packages alive;
+  # the current one always stays.
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 30d";
+  };
+
   wsl.defaultUser = "thom";
   networking.hostName = "thixos";
 

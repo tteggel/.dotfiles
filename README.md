@@ -72,6 +72,11 @@ and archive hash in `home/home.nix`, and the actions in
 `.github/workflows/build.yml`. Keep Playwright's tag matched to the BookCreator
 test lockfile.
 
+thixos deletes system generations older than 30 days and collects unused Nix
+store paths weekly (`nix.gc` in `nixos/configuration.nix`), or at the next start
+if WSL was down. The current generation always stays; roll back only to one from
+the last 30 days. To run it now: `sudo systemctl start nix-gc`.
+
 ## Agent permissions and Google Cloud PAM
 
 `nixos/agent-permissions.nix` installs root-owned, read-only system policies for
