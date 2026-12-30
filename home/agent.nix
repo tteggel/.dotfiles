@@ -3,7 +3,6 @@
 { pkgs, lib, ... }: let
   gh-sandbox-token = pkgs.writeShellApplication {
     name = "gh-sandbox-token";
-    runtimeInputs = [ pkgs.jq ];
     text = builtins.readFile ../scripts/gh-sandbox-token.sh;
   };
 in {
@@ -20,14 +19,6 @@ in {
   # Tested here rather than in init-yolo, so a finished init costs no process.
   programs.zsh.initContent = ''
     [ -d "$HOME/.init-yolo-completed" ] || init-yolo
-
-    if [ -f "$HOME/.config/github-token.env" ]; then
-      source "$HOME/.config/github-token.env"
-    fi
-
-    if [ -z "''${GITHUB_TOKEN-}" ]; then
-      echo -e "\033[0;33mWarning: GITHUB_TOKEN is not set. Git auth will fail.\033[0m"
-    fi
 
     printf '\033[1;31m\n%s\033[0m\n' ${lib.escapeShellArg ''
                    _       _

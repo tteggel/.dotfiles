@@ -1,21 +1,13 @@
-# Prints, and tries to open, a pre-filled page for a fine-grained PAT scoped
-# to one repository.
-if [ -z "${1:-}" ]; then
+# The URL selects an owner. Choose the individual repository on GitHub.
+if [[ ! ${1:-} =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ || ${1##*/} == . || ${1##*/} == .. ]]; then
   echo "Usage: gh-sandbox-token <owner/repository>"
   exit 1
 fi
 
-uri() { jq -rn --arg v "$1" '$v | @uri'; }
+owner=${1%%/*}
+name="Sandbox-${1##*/}"
+URL="https://github.com/settings/personal-access-tokens/new?name=${name:0:40}&target_name=$owner&expires_in=30&contents=write"
 
-# Full read/write for standard dev operations: contents, metadata, issues,
-# pull_requests, workflows.
-URL="https://github.com/settings/personal-access-tokens/new?name=$(uri "Sandbox-$1")&description=Generated+for+sandbox&expires_in=30&repository_selection=selected&repositories=$(uri "$1")&contents=write&metadata=read&issues=write&pull_requests=write&workflows=write"
-
-echo "Generated URL for fine-grained PAT creation:"
-echo ""
+echo "Open this link in your browser:"
 echo "$URL"
-echo ""
-
-# xdg-open is the profile's shim onto open-browser (home/base.nix).
-echo "Opening browser..."
-xdg-open "$URL" || echo "Could not open a browser. Please copy and paste the URL above."
+echo "Choose Only select repositories and select only $1 before generating the token."

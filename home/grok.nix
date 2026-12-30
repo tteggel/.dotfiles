@@ -36,6 +36,8 @@ in {
     paths = [ grok ];
     nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
     postBuild = ''
+      # home/cursor.nix installs the wrapper that selects the work profile.
+      rm "$out/bin/cursor-agent"
       wrapProgram $out/bin/grok \
         --set SHELL ${pkgs.bashInteractive}/bin/bash \
         --set GROK_CONFIG ${lib.escapeShellArg envOverlay} \

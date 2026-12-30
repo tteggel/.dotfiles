@@ -36,14 +36,6 @@
   home-manager.backupFileExtension = "backup";
   home-manager.extraSpecialArgs = { inherit inputs; };
 
-  services.openssh = {
-    enable = true;
-    settings = {
-      PermitRootLogin = "no";
-      PasswordAuthentication = false;
-    };
-  };
-
   # WSL >= 2.9 mounts /proc/sys/fs/binfmt_misc/status read-only
   # (microsoft/WSL#40621) so a distro can't flush every handler. Run with no
   # arguments, systemd-binfmt begins with exactly that flush and exits 1 on

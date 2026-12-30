@@ -31,7 +31,7 @@ in {
     # symlink, which then explodes with EROFS when `gh auth login` tries to
     # rewrite the file (e.g. to record git_protocol). Let gh own its config.
     gh
-    wget jq eza bat fd ripgrep delta lazygit difftastic micro nodejs
+    wget jq eza bat fd ripgrep delta lazygit difftastic micro nodejs_24
     open-browser
     xdg-open
     (writeShellApplication {

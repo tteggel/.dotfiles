@@ -1,10 +1,12 @@
-{ pkgs, lib }: let
-  servers = {
+{ pkgs, lib, enableChrome ? true }: let
+  servers = lib.optionalAttrs enableChrome {
     chrome-devtools = {
       command = "npx";
       args = [
         "-y"
-        "chrome-devtools-mcp@latest"
+        "chrome-devtools-mcp@1.17.0"
+        "--no-usage-statistics"
+        "--no-performance-crux"
         "--browser-url=http://127.0.0.1:9222"
       ];
     };

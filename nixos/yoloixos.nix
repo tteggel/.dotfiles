@@ -8,13 +8,22 @@
   wsl.defaultUser = "agent";
   networking.hostName = "yoloixos";
 
-  wsl.wslConf.automount.enabled = lib.mkForce false;
+  # NixOS-WSL grants the default user wheel and passwordless sudo. Its
+  # binfmt and PATH settings alone do not disable Windows interop.
+  security.sudo.enable = false;
+  nix.settings.trusted-users = lib.mkForce [ "root" ];
+  wsl.wslConf = {
+    automount.enabled = lib.mkForce false;
+    interop.enabled = false;
+    interop.appendWindowsPath = false;
+  };
   wsl.interop.register = lib.mkForce false;
   wsl.interop.includePath = false;
 
   users.users = {
     agent = {
       isNormalUser = true;
+      extraGroups = lib.mkForce [ ];
       shell = pkgs.zsh;
       linger = true;
     };
@@ -26,24 +35,20 @@
       MemoryMax = "4G";
       CPUQuota = "200%";
       TasksMax = 1024;
+      # WSL shares networking across distros. Scope filtering to the agent's
+      # slice, and allow the default WSL DNS tunnel through the private range.
+      IPAddressDeny = [
+        "localhost"
+        "link-local"
+        "10.0.0.0/8"
+        "100.64.0.0/10"
+        "172.16.0.0/12"
+        "192.168.0.0/16"
+        "fc00::/7"
+      ];
+      IPAddressAllow = "10.255.255.254";
     };
   };
-
-  networking.firewall.enable = true;
-  networking.firewall.extraCommands = ''
-    iptables -A OUTPUT -d 169.254.169.254/32 -j DROP
-    
-    iptables -A OUTPUT -d 10.0.0.0/8 -p tcp --dport 53 -j ACCEPT
-    iptables -A OUTPUT -d 10.0.0.0/8 -p udp --dport 53 -j ACCEPT
-    iptables -A OUTPUT -d 172.16.0.0/12 -p tcp --dport 53 -j ACCEPT
-    iptables -A OUTPUT -d 172.16.0.0/12 -p udp --dport 53 -j ACCEPT
-    iptables -A OUTPUT -d 192.168.0.0/16 -p tcp --dport 53 -j ACCEPT
-    iptables -A OUTPUT -d 192.168.0.0/16 -p udp --dport 53 -j ACCEPT
-    
-    iptables -A OUTPUT -d 10.0.0.0/8 -j DROP
-    iptables -A OUTPUT -d 172.16.0.0/12 -j DROP
-    iptables -A OUTPUT -d 192.168.0.0/16 -j DROP
-  '';
 
   home-manager.users.agent = import ../home/agent.nix;
 }

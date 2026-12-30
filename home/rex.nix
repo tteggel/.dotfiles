@@ -4,6 +4,7 @@
 # Windows with WSL tools".
 { config, pkgs, lib, inputs, ... } @ args: let
   rex = config.services.rex.package;
+  windowsProfile = import ./windows-profile.nix { inherit pkgs; };
   wslRexEndpoint = "http://127.0.0.1:7297";
   # Each machine's server joins the tailnet as its own device, named after the
   # machine. NixOS hosts give their hostName; a standalone profile reads it from
@@ -80,17 +81,18 @@ in {
   # config.ini, the Windows app's settings, is owned here too: each switch
   # overwrites changes made in the app's Settings screen.
   home.activation.rexWindows = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    for user_dir in /mnt/c/Users/*; do
+    if user_dir=$(${lib.getExe windowsProfile}) && [ -w "$user_dir/AppData/Roaming" ]; then
       rex_dir="$user_dir/AppData/Local/Superlogical/Rex"
-      [ -d "$rex_dir" ] || continue
-      [ -w "$user_dir/AppData/Roaming" ] || continue
-      install -D -m 0644 ${pkgs.replaceVars ../config/rex/windows.lua {
-        inherit wslRexEndpoint;
-        workspace = builtins.readFile ../config/rex/init.lua;
-      }} "$user_dir/AppData/Roaming/rex/init.lua"
-      [ -w "$rex_dir" ] || continue
-      install -m 0644 ${../config/rex/windows-config.ini} "$rex_dir/config.ini"
-    done
+      if [ -d "$rex_dir" ]; then
+        install -D -m 0644 ${pkgs.replaceVars ../config/rex/windows.lua {
+          inherit wslRexEndpoint;
+          workspace = builtins.readFile ../config/rex/init.lua;
+        }} "$user_dir/AppData/Roaming/rex/init.lua"
+        if [ -w "$rex_dir" ]; then
+          install -m 0644 ${../config/rex/windows-config.ini} "$rex_dir/config.ini"
+        fi
+      fi
+    fi
   '';
 
   # Remove the experimental profile install only after Home Manager has put

@@ -61,11 +61,10 @@ printf '%s\n' "$pins" >"$DOTFILES/$PLUGINS"
 echo "==> Switching"
 bash "$DOTFILES/scripts/rebuild-system.sh" --defer-rex-restart
 
-git -C "$DOTFILES" add -- "${LOCKS[@]}"
-if git -C "$DOTFILES" diff --cached --quiet -- "${LOCKS[@]}"; then
+if git -C "$DOTFILES" diff --quiet HEAD -- "${LOCKS[@]}"; then
   echo "==> Inputs already current, nothing to commit"
 else
-  git -C "$DOTFILES" commit -m 'Update flake inputs'
+  git -C "$DOTFILES" commit --only -m 'Update flake inputs' -- "${LOCKS[@]}"
   git -C "$DOTFILES" push
 fi
 

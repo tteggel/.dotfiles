@@ -2,14 +2,18 @@
 
 A single minimal `seed.wsl` is published from every push to `master`. Importing it
 gives you a tiny NixOS-WSL bootstrap that, on first interactive login, asks
-which identity to take and `nixos-rebuild boot`s into it.
+which identity to take and switches to it with `nixos-rebuild switch`.
 
 ## Install (NixOS-WSL)
 
-From Windows PowerShell:
+From Windows PowerShell with GitHub CLI installed and authenticated, verify the
+release before importing it. The first attested release will come from the
+updated build workflow.
 ```powershell
 $tarball = "$env:USERPROFILE\Downloads\seed.wsl"
 Invoke-WebRequest -Uri "https://github.com/tteggel/.dotfiles/releases/latest/download/seed.wsl" -OutFile $tarball
+gh attestation verify $tarball --repo tteggel/.dotfiles --signer-workflow tteggel/.dotfiles/.github/workflows/build.yml --source-ref refs/heads/master
+if ($LASTEXITCODE -ne 0) { throw "Installer verification failed" }
 wsl --import thixos "$env:USERPROFILE\WSL\thixos" $tarball
 wsl -d thixos
 # → at the prompt, type `t` for thixos or `y` for yoloixos (YOLO to confirm)
@@ -38,9 +42,9 @@ Repositories under `~/src/github.com/bookcreator/` and `~/src/github.com/KamiHQ/
 - Git commits there use the work email.
 
 Log in once per profile: start `claude` in a work repository and in another
-repository, and run `cursor-agent login`. Claude and Cursor read the repositories'
-`AGENTS.md` without help, and Cursor also reads `.cursor/rules`. Neither reads
-`.github/copilot-instructions.md` or the skills in `.github/skills`.
+repository, and run `cursor-agent login`. Cursor reads `AGENTS.md` and
+`.cursor/rules`. Claude uses `AGENTS.md` when the project has no `CLAUDE.md`
+or `CLAUDE.local.md`.
 
 ## Architecture
 
@@ -49,10 +53,23 @@ repository, and run `cursor-agent login`. Claude and Cursor read the repositorie
   /etc/seed-source#<choice>` (switch, not boot — activation must rewrite
   `/etc/wsl.conf` *now* so the next launch finds the new default user), marks
   `/var/lib/seed-bootstrap.done`, then `wsl.exe --terminate $WSL_DISTRO_NAME`.
-- `thixos` — interactive dev. User `thom` (wheel), Tailscale, full toolchain.
-- `yoloixos` — agent sandbox. User `agent` (no wheel), no interop, no
-  automount, outbound firewall, 4GB / 200% CPU slice. **One-way: `agent` has
-  no sudo, so the image can never be rebuilt.**
+- `thixos` — interactive dev. User `thom` has passwordless sudo and Nix daemon
+  trust through NixOS-WSL. SSH accepts keys only. The full toolchain and
+  Tailscale run here.
+- `yoloixos` — restricted agent profile. The agent has no wheel membership,
+  sudo or Nix daemon trust. SSH, Windows interop and automount are disabled.
+  Use a newly built seed for these settings. Earlier images inherited
+  passwordless sudo and Windows interop from NixOS-WSL.
+
+WSL shares networking across distributions. Use a separate VM for untrusted
+code. The agent's `user-1000.slice` limits memory to 4 GB and CPU to two cores.
+Its IP filters block local and private addresses for processes in that slice,
+with an exception for WSL's default DNS tunnel at `10.255.255.254`. Check
+`cat /proc/self/cgroup` and `systemctl show user-1000.slice -p IPAddressDeny`
+in the guest. WSL processes outside the slice bypass these limits.
+
+On first login, select just the requested repository when creating the token.
+GitHub CLI stores the login and supplies credentials to Git on demand.
 
 ## Update
 
@@ -70,7 +87,9 @@ choose newer release tags.
 Manual upgrades also cover merman's release tag in `flake.nix`, Linear's version
 and archive hash in `home/home.nix`, and the actions in
 `.github/workflows/build.yml`. Keep Playwright's tag matched to the BookCreator
-test lockfile.
+test lockfile. The shared toolchain uses Node 24. For repositories with a
+different Playwright version, use the browsers from that project's dev shell.
+Linear 4 uses `linear issue git start` for the former `linear issue start` flow.
 
 thixos deletes system generations older than 30 days and collects unused Nix
 store paths weekly (`nix.gc` in `nixos/configuration.nix`), or at the next start
@@ -86,6 +105,23 @@ The personal profile runs `podman image prune --force` weekly in the rootless
 store. This clears dangling images, including unused build cache. It keeps
 tagged images, containers and volumes. Check the schedule with
 `systemctl --user list-timers podman-image-prune.timer`.
+
+## Agent skills and Entire
+
+`home/skills.nix` installs shared skills in `~/.agents/skills` and both Claude
+profiles. The personal profile adds document tools and the Chrome DevTools
+server. Keep legacy credentials and synced skills outside `~/.claude` because
+Cursor reads that directory in work repositories.
+
+Entire records Claude Code and Codex sessions here using Git refs. Check
+`entire status --json` and review new Codex hooks with `/hooks`. The Git push
+hook can publish checkpoints to this public repository. The project drops
+images from new checkpoints. Entire stores its login in
+`~/.config/entire/tokens.json` with mode `0600`.
+
+For repositories already using Brain, the [0.7 migration](https://github.com/entireio/entire-brain/releases/tag/v0.7.0)
+requires running `entire brain setup` in each after upgrading. This refreshes
+agent instructions and push hooks.
 
 ## Agent permissions and Google Cloud PAM
 
@@ -368,7 +404,8 @@ app to be connected; without it, strips skip periodic Git reads.
 
 ## WSL networking and authentication
 
-`config/wslconfig` selects Consomme. Mirrored mode previously dropped the guest's
+`config/wslconfig` selects Consomme. Activation copies it to the current
+Windows user's `.wslconfig`, which applies to all their distros. Mirrored mode previously dropped the guest's
 default route on Wi-Fi NIC events, so switching back can reintroduce that problem.
 
 Firebase's browser login normally opens a dual-stack `[::]` callback listener.
@@ -547,7 +584,7 @@ grep rdp_allocate_shared_memory /mnt/wslg/weston.log      # no "Failed to open"
 ## Spawn a new WSL distro from inside thixos
 
 Run `wsl-spawn`. It prompts for a name, downloads the latest `seed.wsl` from
-GitHub Releases, runs `wsl.exe --import`, and launches it — landing you back at
+GitHub Releases, verifies the build attestation, runs `wsl.exe --import`, and launches it — landing you back at
 the t/y prompt inside the new distro. Use `wsl.exe -d <name>` to return to it.
 
 ## Install (Ubuntu / Non-NixOS Standalone)

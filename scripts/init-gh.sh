@@ -13,12 +13,12 @@ if ! gh auth status --hostname github.com >/dev/null 2>&1; then
   gh auth login --clipboard --git-protocol ssh --hostname github.com --web
 fi
 
-# Seed ~/.ssh/known_hosts so the user's future SSH-based git ops don't
-# hang on the host-key prompt. (gh auth login doesn't seed this.)
+# GitHub's published Ed25519 host key.
+# https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
 mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"
 if ! grep -q "^github.com " "$HOME/.ssh/known_hosts" 2>/dev/null; then
-  ssh-keyscan -t rsa,ecdsa,ed25519 github.com 2>/dev/null >> "$HOME/.ssh/known_hosts"
+  echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> "$HOME/.ssh/known_hosts"
 fi
 
 # Bootstrap clone uses anonymous HTTPS so it doesn't depend on the SSH

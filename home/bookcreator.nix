@@ -45,8 +45,8 @@ in {
   home.sessionVariables = {
     # docker-daemon's socket
     DOCKER_HOST = "\${DOCKER_HOST:-unix://\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock}";
-    # Every Playwright in the repos is 1.63.0; see the playwright-web-flake
-    # input in flake.nix.
+    # Shared default from playwright-web-flake. Repos with a different
+    # @playwright/test version can override this in their dev shell.
     PLAYWRIGHT_BROWSERS_PATH = "${playwrightBrowsers}";
     PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
   };

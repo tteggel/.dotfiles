@@ -1,4 +1,4 @@
-{ pkgs, lib, inputs, ... }: let
+{ config, pkgs, lib, inputs, ... }: let
   # Where skills go. Claude Code reads skills only from its config directory,
   # one per login (home/claude.nix). Every other agent reads ~/.agents/skills:
   # Codex (its current user location; ~/.codex/skills is deprecated), Cursor's
@@ -43,12 +43,11 @@
       # Same SKILL.md as Claude's frontend-design plugin, so don't also enable
       # that plugin or Claude lists the skill twice.
       (from "anthropic-skills" "frontend-design")
-      # Needs the chrome-devtools MCP server (home/mcp.nix).
-      (from "addy-agent-skills" "browser-testing-with-devtools")
     ]
-    # Anthropic's document skills (Apache-2.0), for every agent. They shell out
-    # to the tools in home/doc-tools.nix.
-    ++ map (from "anthropic-skills") [ "docx" "pdf" "pptx" "xlsx" ]
+    # Only the personal profile provides the Chrome endpoint and document tools.
+    ++ lib.optionals config.agents.desktopTools ([
+      (from "addy-agent-skills" "browser-testing-with-devtools")
+    ] ++ map (from "anthropic-skills") [ "docx" "pdf" "pptx" "xlsx" ])
     # Reference skills: loaded only when asked for.
     ++ map (name: manual (from "addy-agent-skills" name)) [
       "accessibility-engineering"
@@ -80,6 +79,8 @@
   # model sees.
   build = skill: pkgs.runCommand "skill-${skill.name}" { nativeBuildInputs = [ pkgs.yq-go ]; } (''
     cp -rL --no-preserve=mode ${skill.src}/${skill.subpath} $out
+    yq --front-matter=extract -e '.name == "${skill.name}" and (.description | length > 0)' \
+      "$out/SKILL.md" >/dev/null
   '' + lib.optionalString ((skill.invocation or "auto") == "manual") ''
     awk '
       NR == 1 && $0 != "---" { exit 1 }

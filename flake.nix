@@ -34,7 +34,7 @@
     # (scripts/mdv-mermaid.sh). Pinned to a release because the CLI is pre-1.0
     # and still renaming flags. No nixpkgs follows: it is a several-minute Rust
     # build with no binary cache, so let it rebuild only when this tag moves.
-    merman.url = "github:Latias94/merman/v0.10.0";
+    merman.url = "github:Latias94/merman/v0.14.0";
     # Playwright browsers for the BookCreator repos (home/bookcreator.nix). Keep
     # this tag equal to the @playwright/test version they lock. No nixpkgs
     # follows, so the patched browsers rebuild only when this tag moves.
@@ -87,6 +87,7 @@
       inherit pkgs;
       codex = inputs.llm-agents.packages.x86_64-linux.codex;
       managedFiles = self.nixosConfigurations.thixos.config.environment.etc;
+      sandbox = self.nixosConfigurations.yoloixos.config;
     };
     checks.x86_64-linux.rex-scripts = import ./tests/rex-scripts.nix {
       inherit pkgs;

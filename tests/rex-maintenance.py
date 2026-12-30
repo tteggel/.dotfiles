@@ -163,6 +163,14 @@ class Maintenance(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.home / "job.json").exists(), "a stale server was left running")
 
+    def test_update_leaves_unrelated_staged_files_out_of_the_push(self):
+        (self.repo / "notes").write_text("work in progress")
+        self.git("add", "notes")
+        result = self.run_script("update-system.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("diff", "--name-only", "HEAD~", "origin/master"), "flake.lock")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "notes")
+
     def test_update_leaves_a_current_server_running(self):
         self.server("new")
         result = self.run_script("update-system.sh")

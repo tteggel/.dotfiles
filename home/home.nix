@@ -7,10 +7,10 @@
   # CLI yet. Pin the upstream Linux binary until it has a maintained Nix package.
   linear-cli = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
     pname = "linear-cli";
-    version = "3.1.0";
+    version = "4.3.1";
     src = pkgs.fetchurl {
       url = "https://github.com/schpet/linear-cli/releases/download/v${finalAttrs.version}/linear-x86_64-unknown-linux-gnu.tar.xz";
-      hash = "sha256-v3cSCXzmoB6KN53oNX7KZtV0gFAgHTNrp4e2rTaH8+c=";
+      hash = "sha256-9unHN+FpYs9qew0tVeSJ6rKMyN7rPYsiGvPmRpOpxs8=";
     };
     nativeBuildInputs = [ pkgs.autoPatchelfHook pkgs.makeWrapper pkgs.installShellFiles ];
     buildInputs = [ pkgs.stdenv.cc.cc.lib ];
@@ -79,9 +79,10 @@
     ".bashrc" ".bash_profile" ".bash_logout" ".bash_history" ".profile"
   ];
   chromeShortcut = "AppData/Local/chrome-devtools-mcp/install-shortcut.ps1";
+  windowsProfile = import ./windows-profile.nix { inherit pkgs; };
   # FancyZones lives on the Windows side (PowerToys).
   fancyzones = "AppData/Local/Microsoft/PowerToys/FancyZones";
-  # Copied onto every writable Windows profile, by path under the profile.
+  # Paths relative to the current Windows user's profile.
   windowsFiles = {
     # Not gated on LocalState existing: WT creates it on its first launch, and
     # on a freshly imaged box wsl is often opened from cmd.exe before WT is.
@@ -101,7 +102,10 @@ in {
   imports = [ ./base.nix ] ++ lib.optionals (!isMinimal) [
     ./agents.nix
     # The doc tools serve the document skills (home/skills.nix).
-    { agents.extraInputs = docTools.tools; }
+    {
+      agents.desktopTools = true;
+      agents.extraInputs = docTools.tools;
+    }
     ./bookcreator.nix
     ./rex.nix
   ];
@@ -110,9 +114,7 @@ in {
     powershell=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
     fancyzones_src=${../config/windows/fancyzones}
     jq=${pkgs.jq}/bin/jq
-    for user_dir in /mnt/c/Users/*; do
-      [ -f "$user_dir/NTUSER.DAT" ] || continue
-      [ -w "$user_dir" ] || continue
+    if user_dir=$(${lib.getExe windowsProfile}) && [ -w "$user_dir" ]; then
       ${lib.concatStrings (lib.mapAttrsToList (path: source: ''
         install -D -m 0644 ${source} "$user_dir/${path}"
       '') windowsFiles)}
@@ -142,7 +144,7 @@ in {
           && mv "$pt_settings.tmp" "$pt_settings"
         chmod 0644 "$pt_settings"
       fi
-    done
+    fi
   '';
 
   home.packages = with pkgs; [
@@ -184,12 +186,12 @@ in {
     })
     (writeShellApplication {
       name = "init-gh";
-      runtimeInputs = [ gh openssh git ];
+      runtimeInputs = [ gh git ];
       text = builtins.readFile ../scripts/init-gh.sh;
     })
     (writeShellApplication {
       name = "wsl-spawn";
-      runtimeInputs = [ curl coreutils gnugrep ];
+      runtimeInputs = [ curl coreutils gnugrep gh windowsProfile ];
       text = builtins.readFile ../scripts/wsl-spawn.sh;
     })
   ] ++ lib.optionals (!isMinimal) ([

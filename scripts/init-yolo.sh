@@ -20,9 +20,8 @@ echo "=================================================="
 echo "    Welcome to YOLO Mode (yoloixos Sandbox)"
 echo "=================================================="
 echo ""
-echo "This environment is strictly isolated. You must"
-echo "provide a Fine-Grained Personal Access Token (PAT)"
-echo "with Repo-scoped access to clone and push code."
+echo "Use a fine-grained GitHub token for a single repository."
+echo "WSL shares networking with other distributions."
 echo ""
 printf "Repository to clone (e.g. owner/repo): "
 read -r repo < /dev/tty
@@ -35,7 +34,7 @@ fi
 
 echo ""
 # Generate the pre-filled PAT creation link
-gh-sandbox-token "$repo"
+gh-sandbox-token "$repo" || exit 1
 echo ""
 
 printf "GitHub PAT: "
@@ -48,18 +47,17 @@ if [ -z "$token" ]; then
   exit 1
 fi
 
-echo "$token" | gh auth login --with-token || {
+umask 077
+printf '%s\n' "$token" | gh auth login --hostname github.com --git-protocol https --with-token || {
   echo "Auth failed."
   sleep 2
   exit 1
 }
 
-# Persist the token to a secure file so .zshrc can source it on every launch
-mkdir -p "$HOME/.config"
-echo "export GITHUB_TOKEN=\"$token\"" > "$HOME/.config/github-token.env"
-chmod 600 "$HOME/.config/github-token.env"
-
-export GITHUB_TOKEN="$token"
+unset token
+# Let gh supply credentials on demand, without exporting the token to every
+# shell, build and agent process.
+gh auth setup-git --hostname github.com || exit 1
 
 name=$(basename "$repo")
 target="$HOME/src/$name"

@@ -16,11 +16,9 @@ in {
   networking.hostName = "seed";
 
   programs.zsh.enable = lib.mkForce false;
-  services.openssh.enable = lib.mkForce false;
 
   users.users.seed = {
     isNormalUser = true;
-    extraGroups = [ "wheel" ];
     shell = pkgs.bash;
   };
 

@@ -1,6 +1,9 @@
 {
   "enabled": true,
   "telemetry": true,
+  "redaction": {
+    "drop_images": true
+  },
   "checkpoints": {
     "primary": {
       "type": "git-refs"

@@ -3,7 +3,10 @@
 { config, pkgs, lib, inputs, ... }: let
   inherit (config.agents) extraInputs;
   llm-agents = inputs.llm-agents.packages.x86_64-linux;
-  mcp = import ./mcp.nix { inherit pkgs lib; };
+  mcp = import ./mcp.nix {
+    inherit pkgs lib;
+    enableChrome = config.agents.desktopTools;
+  };
   agentDirenv = import ./agent-direnv.nix { inherit pkgs; };
   agentPermissions = import ./agent-permissions.nix { inherit lib; };
   work = import ./work.nix { inherit pkgs lib; };
@@ -17,7 +20,8 @@
   };
   cursor-cfg = import ./cursor.nix {
     inherit pkgs lib extraInputs mcp agentPermissions work;
-    inherit (llm-agents) cursor-agent;
+    # Grok 2 also ships a cursor-agent launcher. Keep work on Cursor's CLI.
+    cursor-agent = pkgs.cursor-cli;
   };
   grok-cfg = import ./grok.nix {
     inherit pkgs lib extraInputs;
@@ -41,6 +45,8 @@
 in {
   imports = [ ./skills.nix ];
 
+  options.agents.desktopTools = lib.mkEnableOption "Windows Chrome integration and document skills";
+
   options.agents.extraInputs = lib.mkOption {
     type = lib.types.listOf lib.types.package;
     default = [ ];
@@ -56,8 +62,7 @@ in {
       cursor-cfg.wrapper
       grok-cfg.wrapper
       agy
-      # From llm-agents rather than nixpkgs: the CLI moves fast and llm-agents
-      # tracks it closely (0.10.0 vs nixpkgs' 0.9.0), same as the agent CLIs.
+      # Keep Entire on the same update cadence as the agent CLIs.
       entire
       (import ./entire-plugins.nix { inherit pkgs lib; })
       (pkgs.writeShellApplication {

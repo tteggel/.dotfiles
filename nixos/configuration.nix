@@ -4,7 +4,15 @@
 }: {
   imports = [ ./common.nix ./embedded.nix ./wslg.nix ];
 
-  nix.settings.trusted-users = [ "root" "thom" ];
+  # NixOS-WSL already trusts its default user when sudo is passwordless.
+  services.openssh = {
+    enable = true;
+    settings = {
+      PermitRootLogin = "no";
+      PasswordAuthentication = false;
+      KbdInteractiveAuthentication = false;
+    };
+  };
 
   # Direnv copies a repository into the store each time its flake shell reloads
   # with changed files, which piles up without this. The timer is persistent, so
@@ -41,7 +49,6 @@
   users.users = {
     thom = {
       isNormalUser = true;
-      extraGroups = ["wheel"];
       shell = pkgs.zsh;
       linger = true;
     };
