@@ -1,0 +1,5 @@
+full audit of my wsl / nixos setup please. major version upgrades. enitre.io setup. best practice recommendations not followed. minimise AGENTS.md. skills updates. use agents.
+
+---
+
+commit

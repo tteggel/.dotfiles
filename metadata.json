@@ -1,0 +1,69 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MB39Z22D1ZV7ATZFDG9C303H",
+  "strategy": "manual-commit",
+  "branch": "master",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/build.yml",
+    "AGENTS.md",
+    "README.md",
+    "flake.lock",
+    "flake.nix",
+    "home/agent.nix",
+    "home/agents.nix",
+    "home/base.nix",
+    "home/bookcreator.nix",
+    "home/cursor.nix",
+    "home/doc-tools.nix",
+    "home/entire-plugins.json",
+    "home/grok.nix",
+    "home/home.nix",
+    "home/mcp.nix",
+    "home/rex.nix",
+    "home/skills.nix",
+    "home/windows-profile.nix",
+    "nixos/common.nix",
+    "nixos/configuration.nix",
+    "nixos/seed.nix",
+    "nixos/yoloixos.nix",
+    "scripts/gh-sandbox-token.sh",
+    "scripts/init-gh.sh",
+    "scripts/init-yolo.sh",
+    "scripts/seed-bootstrap.sh",
+    "scripts/update-system.sh",
+    "scripts/wsl-spawn.sh",
+    "tests/agent-permissions.nix",
+    "tests/rex-maintenance.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 398921,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 40256826,
+    "output_tokens": 59201,
+    "api_call_count": 295
+  },
+  "redaction": {
+    "replacements": 2651,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 21,
+      "credentialed_uri": 0,
+      "entropy": 2648,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
