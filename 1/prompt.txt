@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bbspsanw1</task-id>
+<tool-use-id>toolu_01LbbB7xCek7BiNTeuXYvd32</tool-use-id>
+<output-file>/tmp/claude-1000/-home-thom-src-github-com-tteggel--dotfiles/2529dc8b-b0e9-41da-a95a-eec241bddb8b/tasks/bbspsanw1.output</output-file>
+<status>completed</status>
+<summary>Background command "Run the weekly cleanup job once now" completed (exit code 0)</summary>
+</task-notification>

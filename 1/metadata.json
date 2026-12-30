@@ -1,0 +1,79 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MB39Z22D1ZV7ATZFDG9C303H",
+  "session_id": "2529dc8b-b0e9-41da-a95a-eec241bddb8b",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T11:04:34.889500141Z",
+  "branch": "master",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    ".github/workflows/build.yml",
+    "AGENTS.md",
+    "README.md",
+    "flake.lock",
+    "flake.nix",
+    "home/agent.nix",
+    "home/agents.nix",
+    "home/base.nix",
+    "home/bookcreator.nix",
+    "home/cursor.nix",
+    "home/doc-tools.nix",
+    "home/entire-plugins.json",
+    "home/grok.nix",
+    "home/home.nix",
+    "home/mcp.nix",
+    "home/rex.nix",
+    "home/skills.nix",
+    "home/windows-profile.nix",
+    "nixos/common.nix",
+    "nixos/configuration.nix",
+    "nixos/seed.nix",
+    "nixos/yoloixos.nix",
+    "scripts/gh-sandbox-token.sh",
+    "scripts/init-gh.sh",
+    "scripts/init-yolo.sh",
+    "scripts/seed-bootstrap.sh",
+    "scripts/update-system.sh",
+    "scripts/wsl-spawn.sh",
+    "tests/agent-permissions.nix",
+    "tests/rex-maintenance.py"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-6",
+  "turn_id": "c5eacf64a518",
+  "checkpoint_transcript_start": 730,
+  "transcript_lines_at_start": 730,
+  "compact_transcript_start": 64,
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 2539,
+    "cache_read_tokens": 361914,
+    "output_tokens": 1311,
+    "api_call_count": 2
+  },
+  "session_token_usage": {
+    "input_tokens": 90,
+    "cache_creation_tokens": 158341,
+    "cache_read_tokens": 5666290,
+    "output_tokens": 54943,
+    "api_call_count": 43
+  },
+  "redaction": {
+    "replacements": 136,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 136,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 9
+  }
+}
